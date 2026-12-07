@@ -355,6 +355,9 @@ body [data-frame="product"] {   /* any block inside a page: the landing page's p
   --size-home-worth: 112px;
   --size-home-basis: 104px;
   --size-home-owner: 96px;
+  --size-home-because: 232px;   /* 7 Dec: Home's Because and Check columns */
+  --size-home-check: 148px;
+  --size-home-num: 96px;
   --size-spark: 20px;
   --size-bar: 8px;
   --size-drawer: 520px;

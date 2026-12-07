@@ -20247,6 +20247,21 @@ function V3WhyPanel({ e, onClose, links, onGo }) {
         {!e.reason && <p className="v3-drawer-p">There is not enough data to judge this yet.</p>}
         {e.fix_page && V3_LIGHT_FIX[e.fix_page] && <p><button type="button" className="v3-btn v3-btn-sm" onClick={() => go(e.fix_page)}>{V3_LIGHT_FIX[e.fix_page]}</button></p>}
       </>) : (<>
+        {/* 7 Dec: the cause and the decision lead; the working that reached them follows */}
+        {W && W.cause_kind !== 'on_track' && (W.cause || W.strategy || W.cause_label) && <section className="v3-drawer-sec"><V3StepH n={nx()}>{W.cause_label ? 'Likeliest cause' : 'Cause'}</V3StepH>
+          {W.cause_label && <p className="v3-why-cause">{W.cause_label}</p>}
+          {W.cause_label ? W.cause_finding && <p className="v3-drawer-p">{v3Sentence(v3WhyFind(W.cause_finding, W.cause_label).replace(/\.?$/, '.'))}</p>
+            : W.cause && <p className="v3-drawer-p">{W.cause}</p>}
+          <dl className="v3-drawer-facts">
+            {W.cause_label && W.cause_node && <div><dt>Gap sits in</dt><dd>{W.cause_node}</dd></div>}
+            {W.confidence && <div><dt>Confidence</dt><dd>{V3_LIGHT_SURE[W.confidence] || v3Sentence(String(W.confidence).replace(/_/g, ' '))}</dd></div>}
+            {checked && checked.length > 0 && <div><dt>Causes checked</dt><dd>{fmtCount(nChecked)} of {fmtCount(checked.length)}</dd></div>}
+            {W.strategy && <div><dt>Strategy</dt><dd>{W.strategy}</dd></div>}
+          </dl></section>}
+        {row ? <section className="v3-drawer-sec v3-drawer-decide"><V3StepH n={nx()}>Decision</V3StepH><V3MoveDecide row={row} onDecided={onClose} named
+            rank={board.rows ? (v3BoardRank(v3LiveRows(board.rows), row.external_id) || row.board_rank || null) : null}
+            covers={W ? v3WhyOpts(W.drill).map((o, i) => (o.action === row.external_id || o.counted_in === row.external_id ? i + 1 : 0)).filter(Boolean) : []}/></section>
+          : e.action ? <section className="v3-drawer-sec"><V3StepH n={nx()}>Decision</V3StepH><button type="button" className="v3-btn v3-btn-sm" onClick={() => go('actions')}>Open Actions</button></section> : null}
         {treeParts && <section className="v3-drawer-sec"><V3StepH n={nx()}>Made from</V3StepH>
           <div className="v3-profit-scroll"><table className="v3-home-pl v3-ad-mini v3-why-tbl">
             <thead><tr><th>Part</th><th className="r">Now</th><th className="r">Expected</th><th className="r">Gap</th></tr></thead>
@@ -20275,24 +20290,10 @@ function V3WhyPanel({ e, onClose, links, onGo }) {
             {more && untested.map((x, i) => <li key={'u' + i}><span>{x.label}</span><small>Could not be tested yet</small></li>)}</ul>
           {untested.length > 0 && !more && <button type="button" className="v3-linkbtn v3-why-more" onClick={() => setMore(true)}>
             {untested.length === 1 ? '1 more could not be tested yet' : fmtCount(untested.length) + ' more could not be tested yet'}</button>}</section>}
-        {W && W.cause_kind !== 'on_track' && (W.cause || W.strategy || W.cause_label) && <section className="v3-drawer-sec"><V3StepH n={nx()}>{W.cause_label ? 'Likeliest cause' : 'Cause'}</V3StepH>
-          {W.cause_label && <p className="v3-why-cause">{W.cause_label}</p>}
-          {W.cause_label ? W.cause_finding && <p className="v3-drawer-p">{v3Sentence(v3WhyFind(W.cause_finding, W.cause_label).replace(/\.?$/, '.'))}</p>
-            : W.cause && <p className="v3-drawer-p">{W.cause}</p>}
-          <dl className="v3-drawer-facts">
-            {W.cause_label && W.cause_node && <div><dt>Gap sits in</dt><dd>{W.cause_node}</dd></div>}
-            {W.confidence && <div><dt>Confidence</dt><dd>{V3_LIGHT_SURE[W.confidence] || v3Sentence(String(W.confidence).replace(/_/g, ' '))}</dd></div>}
-            {checked && checked.length > 0 && <div><dt>Causes checked</dt><dd>{fmtCount(nChecked)} of {fmtCount(checked.length)}</dd></div>}
-            {W.strategy && <div><dt>Strategy</dt><dd>{W.strategy}</dd></div>}
-          </dl></section>}
         {W && Array.isArray(W.drill) && W.drill.map(d => <V3WhyDrill key={d.set} d={d} n={d.rows && d.rows.length ? nx() : 0}/>)}
         {W && Array.isArray(W.drill) && W.drill.some(d => Array.isArray(d.options) && d.options.length) && <V3WhyOptions drill={W.drill} n={nx()} board={board} go={go}/>}
         {W && W.cause_kind !== 'on_track' && W.settle_test && <section className="v3-drawer-sec"><V3StepH n={nx()}>Test</V3StepH>
           <p className="v3-drawer-p">{W.settle_test}</p></section>}
-        {row ? <section className="v3-drawer-sec v3-drawer-decide"><V3StepH n={nx()}>Decision</V3StepH><V3MoveDecide row={row} onDecided={onClose} named
-            rank={board.rows ? (v3BoardRank(v3LiveRows(board.rows), row.external_id) || row.board_rank || null) : null}
-            covers={W ? v3WhyOpts(W.drill).map((o, i) => (o.action === row.external_id || o.counted_in === row.external_id ? i + 1 : 0)).filter(Boolean) : []}/></section>
-          : e.action ? <section className="v3-drawer-sec"><V3StepH n={nx()}>Decision</V3StepH><button type="button" className="v3-btn v3-btn-sm" onClick={() => go('actions')}>Open Actions</button></section> : null}
       </>)}
       {chips.length > 0 && <section className="v3-drawer-sec"><h3>On the tree</h3>
         <dl className="v3-why-links">
@@ -20693,7 +20694,7 @@ function V3HomeDrawer({ row, why, closes, closesTo, startMode, onClose }) {
     </aside>
   </div>);
 }
-function V3HomeRow({ row, first, bmRow, onOpen, rank, wide, owners, onPage }) {
+function V3HomeRow({ row, first, bmRow, onOpen, rank, wide, owners, onPage, gca, because }) {
   const ext = row.external_id;
   const ex = v3MoveExtra(ext);
   useV3Rows('action-runs', V3_RUNS_Q);   // 1225: the menu offers Greta where she can run it
@@ -20776,17 +20777,20 @@ function V3HomeRow({ row, first, bmRow, onOpen, rank, wide, owners, onPage }) {
       <button type="button" className="v3-home-title" title={wide ? pa.title : undefined} onClick={() => onOpen(null)}>{wide ? v3SplitTitle(pa.title)[0] : pa.title}</button>
       {status === 'done' ? <span className="v3-home-sub" role="status">Marked done. {doneWhen || 'The result shows on Results once it is checked.'}</span>
         : wide && row.lane_said ? <span className="v3-home-sub">{v3Tidy(row.lane_said)}</span>
-        : cause ? <span className="v3-home-sub">{cause}</span> : null}
+        : cause && !gca ? <span className="v3-home-sub">{cause}</span> : null}
       {others > 0 && <span className="v3-home-sub">{others === 1 ? '1 more step' : others + ' more steps'}</span>}
       {err && <span className="v3-home-sub v3-down" role="alert">{err}</span>}
       </div></div>
     </td>
-    <td className="v3-home-area" data-k="Area">{v3CategoryWords(row.category)}</td>
+    {gca ? <td className="v3-home-because" data-k="Because"><span title={because || cause || undefined}>{because || cause || '–'}</span></td>
+      : <td className="v3-home-area" data-k="Area">{v3CategoryWords(row.category)}</td>}
     {/* a one-off says "once" by the figure and when under it: "£96 once, over the peak" ran 142px under the
         confidence pill in a 112px cell at 1024 (18 Nov) */}
     <td className="v3-home-worth" data-k="Worth">{gbp > 0 ? <><b>{v3GbpRound(gbp)}{v3Once(row) ? ' once' : v3Per(row)}</b>{v3Once(row) ? <small>{v3OnceOver(row.money_basis).replace(/^once,\s*/, '')}</small> : null}{isStock ? <small>protected</small> : row.money_is_sales ? <small>in sales</small> : null}</>
       : wide && due ? <><b>{v3Day(due)}</b><small>due</small></> : wide ? <small>No figure</small> : '–'}</td>
     <td className="v3-home-basis" data-k="Confidence">{sure ? <V3Conf state={sure} detail={v3SureWhy(row, sure)}/> : '–'}</td>
+    {gca && (() => { const c = v3RowCheck(ext, ex);
+      return <td className="v3-home-check" data-k="Check">{c ? <><b>{c.measure}</b>{c.on && <small>{v3Day(c.on)}</small>}</> : '–'}</td>; })()}
     {wide && owners && <td className="v3-home-owner" data-k="Owner">{who && <><b>{who}</b>{bmRow && bmRow.due_on && <small className={late ? 'v3-down' : ''}>{late ? fmtCount(bmRow.overdue_days) + (Number(bmRow.overdue_days) === 1 ? ' day late' : ' days late') : 'Due ' + v3Day(bmRow.due_on)}</small>}</>}</td>}
     <td className="v3-home-status" data-k="Status">{conn ? null : <select className="v3-select" aria-label={'Status of ' + pa.title} value={status} disabled={busy || status === 'done'} onChange={change}>
       <option value="todo">To do</option><option value="doing">Doing</option><option value="done">Done</option>{gr && gr.runnable && <option value="greta">{gr.external_id === ext ? 'Let Greta do it…' : 'Let Greta pause ' + v3RunCount(gr.n_steps, 'ad', 'ads') + '…'}</option>}<option value="later">Not now…</option><option value="dismiss">Dismiss…</option>
@@ -20811,6 +20815,7 @@ function V3HomeActions({ q, board }) {
   const g = q.rows && q.rows[0];
   const bm = useV3Rows('board-moves', V3_BOARD_MOVES_Q);
   const fig = useV3Figures();
+  const lights = useV3Lights();   // 7 Dec: the measure that raised each row (Because)
   useV3Rows('move-extras', V3_MOVE_EXTRAS_Q);
   useV3Rows('brand-state', V3_STATE_Q);   // the gap reads the ad answer
   const [drawer, setDrawer] = React.useState(null);   // { id, mode }
@@ -20821,7 +20826,7 @@ function V3HomeActions({ q, board }) {
   const bmRows = bm.rows && bm.rows[0] && Array.isArray(bm.rows[0].rows) ? bm.rows[0].rows : [];
   const head = (n) => (<div className="v3-panel-head">
     <h2>Actions</h2>{n > 0 && <span className="v3-count">{n}</span>}
-    {n > 0 && <span className="v3-muted">Ranked by what each is worth and how sure the figure is</span>}
+    {n > 0 && <span className="v3-muted">{n === 1 ? 'open' : 'open, largest first'}</span>}
     <button type="button" className="v3-panel-link" onClick={() => window.__oiNav && window.__oiNav('actions', 'queue')}>View all</button>
   </div>);
   if (board.err) return <section className="v3-panel" id="v3-queue">{head(0)}<V3LoadFailed what="Actions"/></section>;
@@ -20850,16 +20855,18 @@ function V3HomeActions({ q, board }) {
       {since.items.length ? since.items.map(x => <b key={x.k} className={x.k === 'fc' ? (x.up ? 'v3-up' : 'v3-down') : ''}>{x.t}</b>) : <b>No change</b>}
       {since.items.some(x => x.rows) && <button type="button" className="v3-panel-link" aria-expanded={sinceOpen} onClick={() => setSinceOpen(o => !o)}>{sinceOpen ? 'Hide' : 'Which'}</button>}
       {sinceOpen && <ul>{since.items.flatMap(x => x.rows || []).map((t, i) => <li key={i}>{t}</li>)}</ul>}</div>}
-    <table className="v3-home-table">
-      <thead><tr><th>Action</th><th>Area</th><th className="r">Worth</th><th>Confidence</th><th>Status</th><th><span className="v3-sr-only">Open</span></th></tr></thead>
+    <table className="v3-home-table v3-home-gca">
+      <thead><tr><th>Action</th><th>Because</th><th className="r">Worth</th><th>Confidence</th>
+        <th title="The measure this should move, and the day it is read back if started today">Check</th><th>Status</th><th><span className="v3-sr-only">Open</span></th></tr></thead>
       <tbody>
         {moves.map((m, i) => <V3HomeRow key={m.row.external_id} row={m.row} first={i === 0} bmRow={bmRows.find(x => x.external_id === m.row.external_id)}
-          onOpen={mode => setDrawer({ id: m.row.external_id, mode })}/>)}
+          gca because={v3RowBecause(lights.L, m.row.external_id)} onOpen={mode => setDrawer({ id: m.row.external_id, mode })}/>)}
         {lane.map(a => (<tr key={a.external_id}>
           <td className="v3-home-act"><span className="v3-home-title-static">{v3FirstSentences(v3PlainAction(a).title, 1).replace(/\.$/, '')}</span></td>
-          <td className="v3-home-area" data-k="Area">{v3CategoryWords(a.category)}</td>
+          <td className="v3-home-because" data-k="Because">{v3RowBecause(lights.L, a.external_id) || v3CategoryWords(a.category)}</td>
           <td className="v3-home-worth" data-k={a.due_on ? 'Due' : 'Worth'}><b>{a.due_on ? v3DueWords(a, true) : 'No figure'}</b></td>
           <td className="v3-home-basis" data-k="Confidence"><V3Conf state="held" detail="There is no figure for this yet."/></td>
+          <td className="v3-home-check" data-k="Check">–</td>
           <td className="v3-home-status"/>
           <td className="v3-home-open"><button type="button" className="v3-btn v3-btn-sm" onClick={() => window.__oiNav && window.__oiNav('actions', 'queue')}>Open Actions</button></td>
         </tr>))}
@@ -20868,6 +20875,121 @@ function V3HomeActions({ q, board }) {
     {open && <V3HomeDrawer key={open.row.external_id} row={open.row} startMode={drawer.mode} why={/^order-cost-/.test(String(open.row.external_id)) ? cutWhy : null}
       closes={shared && gap > 0 ? open.closes : null} closesTo={shared ? 'by ' + v3Day(g.period_end) : ''} onClose={() => setDrawer(null)}/>}
   </section>);
+}
+// ── Home: goal, actions, causes (7 Dec) ────────────────────────────────────────────────────────────────────
+// Dan, 7 Dec: Home did not surface clear actions, reasons and explanations. Its parts were sound but sat as separate
+// lists: eleven figures, then actions, then the goal, then the lights. The engine already joins them (fn_today_goal's
+// moves carry what each closes of the gap; fn_anatomy_lights gives every measure its plan figure, its walk to a cause
+// and the action it raised), so Home reads top to bottom as the goal, the actions with the measure that raised each
+// and the measure each should move, then the measures behind plan with the action open against each. No new figure.
+// The measure that raised a row: the one furthest behind its line among the lights that name this action.
+function v3RowBecause(L, ext) {
+  if (!L || !L.metrics || !ext) return '';
+  const c = Object.keys(L.metrics).map(k => L.metrics[k]).filter(e => e && e.action && e.action.external_id === ext && e.scope_kind === 'brand'
+    && (e.light === 'red' || e.light === 'amber') && e.label && e.value_text);
+  if (!c.length) return '';
+  c.sort((a, b) => (Number(b.gap_bad) || 0) - (Number(a.gap_bad) || 0));
+  const e = c[0];
+  return e.expected_source === 'line' || !e.expected_text ? e.label + ' ' + String(e.line || e.value_text).replace(/\.$/, '')
+    : e.label + ' ' + e.value_text + ' against ' + e.expected_text;
+}
+// What a row should move and the day it is read back if started today (the action's own check window).
+function v3RowCheck(ext, ex) {
+  const mv = v3Moves(ext)[0], win = ex && Number(ex.win) > 0 ? Number(ex.win) : null;
+  if (!mv && !win) return null;
+  return { measure: mv ? v3Sentence(V3_MOVE_LABEL[mv]) : 'Result', on: win ? v3IsoAdd(new Date().toISOString().slice(0, 10), win) : null };
+}
+// The measures behind plan, in the order the walk from the goal meets them, then the rest by the pounds of their gap.
+function v3HomeCauseRows(L) {
+  const M = (L && L.metrics) || {}, path = (L && L.tree && L.tree.path) || [];
+  const bad = e => e && e.scope_kind === 'brand' && (e.light === 'red' || e.light === 'amber') && e.label && e.value_text && e.expected_text;
+  const seen = {}, out = [];
+  const add = k => { if (bad(M[k]) && !seen[k]) { seen[k] = 1; out.push(Object.assign({ id: k }, M[k])); } };
+  path.forEach(add);
+  Object.keys(M).filter(k => bad(M[k]) && !seen[k] && (M[k].gap_gbp != null || M[k].action))
+    .sort((a, b) => Math.abs(Number(M[b].gap_gbp) || 0) - Math.abs(Number(M[a].gap_gbp) || 0) || (Number(M[b].gap_bad) || 0) - (Number(M[a].gap_bad) || 0))
+    .forEach(add);
+  return out;
+}
+function V3HomeGoalStrip({ q, gc, unreported, board }) {
+  useV3Rows('brand-state', V3_STATE_Q);   // the verdict reads the ad answer
+  const g = q.rows && q.rows[0];
+  // not confirmed, not loaded, failed, no forecast: the panel that already says each of those
+  if (q.err || !g || !g.confirmed || g.forecast == null) return <V3HomeGoals q={q} gc={gc} unreported={unreported}/>;
+  const go = () => window.__oiGo && window.__oiGo('goal');
+  const V = v3GoalVerdict(g, unreported), F = V.F;
+  const pillOf = { good: 'v3-pill-good', warn: 'v3-pill-warn', bad: 'v3-pill-bad', '': 'v3-pill-none' };
+  const fc = F ? F.keep : Number(g.forecast), tgt = Number(g.target), gap = V.gap;
+  const live = board && board.rows ? v3LiveRows(board.rows) : null;
+  const open = live && Array.isArray(g.moves) ? g.moves.filter(m => live.some(r => r.external_id === m.external_id)) : null;
+  const closes = open ? open.reduce((t, m) => t + (Number(m.closes_gbp) || 0), 0) : null;
+  const worth = live ? live.reduce((t, r) => t + (v3Once(r) ? 0 : Number(r.cm_gbp) || 0), 0) : null;
+  const tiles = [
+    { k: 'So far', v: (Number(g.so_far) < 0 ? '−' : '') + v3GbpRound(Math.abs(Number(g.so_far))), d: g.expected_by_now != null ? v3GbpRound(g.expected_by_now) + ' expected by now' : '' },
+    { k: 'Plan lands', v: v3GbpRound(fc), d: 'of ' + v3GbpRound(tgt) + ' goal', title: F ? 'With ' + v3AdsNear(F.A) : g.forecast_basis || undefined },
+    gap > 0 ? { k: 'Gap', v: v3GbpRound(gap), cls: V.close ? '' : 'v3-down', d: g.pace_finish != null ? v3GbpRound(g.pace_finish) + ' at today’s pace' : '' }
+      : { k: 'Ahead', v: v3GbpRound(-gap), cls: 'v3-up', d: g.pace_finish != null ? v3GbpRound(g.pace_finish) + ' at today’s pace' : '' },
+    gap > 0 && closes != null ? { k: 'Open actions close', v: v3GbpRound(closes), cls: closes < gap * 0.5 ? 'v3-down' : '', d: 'of the gap by ' + v3Day(g.period_end),
+        title: 'What the open actions on this page add to profit after ads by the end of the quarter, if started now' }
+      : worth != null ? { k: 'Open actions', v: worth > 0 ? v3GbpRound(worth) : fmtCount(live.length), d: worth > 0 ? 'a month, ' + fmtCount(live.length) + ' open' : 'open' } : null,
+  ].filter(Boolean);
+  const w = v => Math.max(0, Math.min(100, v * 100)) + '%';
+  return (<section className="v3-panel v3-home-goalstrip" aria-label="Quarter goal">
+    <div className="v3-panel-head"><h2>Quarter goal</h2>
+      <span className="v3-muted">Profit after ads, {v3Day(g.period_start)} to {v3Day(g.period_end)}</span>
+      <span className={'v3-pill ' + pillOf[V.cls || '']}>{V.word}</span>
+      <button type="button" className="v3-panel-link" onClick={go}>Goal &amp; costs</button></div>
+    <div className="v3-home-tiles" style={{ '--n': tiles.length }}>{tiles.map(t => (<div className="v3-home-tile" key={t.k} title={t.title}>
+      <span className="v3-home-tile-k">{t.k}</span>
+      <span className={'v3-home-tile-v ' + (t.cls || '')}>{t.v}</span>
+      <span className="v3-home-tile-d"><span>{t.d}</span></span></div>))}</div>
+    {tgt > 0 && <div className="v3-home-goalbar"><div className="v3-home-bar" aria-hidden="true"><i style={{ width: w(Math.max(0, Number(g.so_far)) / tgt) }}/>
+      {g.expected_by_now != null && <b style={{ left: w(Number(g.expected_by_now) / tgt) }}/>}</div></div>}
+    {V.close && <p className="v3-panel-note">{v3GbpRound(unreported)} of ad spend has not come through yet, enough to move the forecast either way.</p>}
+    {gc && gc.stale && <p className="v3-panel-note">The plan has changed since this goal was confirmed. <button type="button" className="v3-panel-link" onClick={go}>Re-plan</button></p>}
+  </section>);
+}
+function V3HomeCauses({ board }) {
+  const { L, err } = useV3Lights();
+  const [open, setOpen] = React.useState(null);
+  const [all, setAll] = React.useState(false);
+  const [map, setMap] = React.useState(false);
+  const head = (<div className="v3-panel-head"><h2>Causes</h2><span className="v3-muted">{v3L30()}, against plan</span>
+    {L && <button type="button" className="v3-panel-link" aria-expanded={map} onClick={() => setMap(o => !o)}>{map ? 'Hide all measures' : 'All measures'}</button>}</div>);
+  if (err) return <section className="v3-panel" aria-label="Causes">{head}<p className="v3-panel-note">Causes could not load. Refresh the page to try again.</p></section>;
+  if (!L) return <section className="v3-panel" aria-label="Causes" aria-busy="true">{head}<div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
+  const rows = v3HomeCauseRows(L), shown = all ? rows : rows.slice(0, 6);
+  const rowsOf = (board && board.rows ? board.rows : []).concat((board && board.unpriced) || []);
+  const live = board && board.rows ? v3LiveRows(board.rows) : [];
+  const T = L.tree || {}, G = T.goal && L.metrics[T.goal], W = G && G.walk;
+  const note = W && W.cause_kind !== 'on_track' && W.cause ? W.cause : null;
+  // one action often answers several measures on the walk: it is named on the first and the rest say so
+  const act = (e, i) => {
+    if (!e.action) return <span className="v3-pill v3-pill-none">None raised</span>;
+    if (i > 0 && shown[i - 1].action && shown[i - 1].action.external_id === e.action.external_id) return <span className="v3-muted">As above</span>;
+    const r = rowsOf.find(x => x.external_id === e.action.external_id);
+    if (!r) return <span className="v3-pill v3-pill-none">None open</span>;
+    const n = v3BoardRank(live, r.external_id) || null;
+    return (<button type="button" className="v3-linkbtn v3-home-cause-act" onClick={() => window.__oiGo && window.__oiGo('actions', null, r.external_id)}>
+      {n != null && <i>{'#' + n}</i>}{v3SplitTitle(v3PlainAction(Object.assign({}, r, { plan: null })).title)[0]}</button>);
+  };
+  return (<>
+    <section className="v3-panel v3-home-causes" aria-label="Causes">{head}
+      {note && <p className="v3-panel-note">{note}</p>}
+      {rows.length === 0 ? (note ? null : <p className="v3-panel-note">No measure is behind its plan.</p>)
+        : <table className="v3-home-table v3-home-causetbl">
+          <thead><tr><th>Measure</th><th className="r">Now</th><th className="r">Expected</th><th className="r">Gap</th><th>Action</th></tr></thead>
+          <tbody>{shown.map((e, i) => (<tr key={e.id}>
+            <td className="v3-home-act"><button type="button" className="v3-home-title" onClick={() => setOpen(e)}><V3LightDot light={e.light}/>{e.label}</button></td>
+            <td className="v3-home-num" data-k="Now">{e.value_text}</td>
+            <td className="v3-home-num v3-why-exp" data-k="Expected">{e.expected_text}</td>
+            <td className="v3-home-num" data-k="Gap">{e.gap_gbp != null ? v3GapGbp(e.gap_gbp) : e.gap_text || FMT_NONE}</td>
+            <td className="v3-home-causeact" data-k="Action">{act(e, i)}</td></tr>))}</tbody></table>}
+      {rows.length > shown.length && <p className="v3-panel-note"><button type="button" className="v3-panel-link" onClick={() => setAll(true)}>{fmtCount(rows.length - shown.length)} more behind plan</button></p>}
+      {open && <V3WhyPanel key={open.id} e={open} onClose={() => setOpen(null)}/>}
+    </section>
+    {map && <V3NumbersConnect/>}
+  </>);
 }
 function V3HomeGoalRow({ name, pill, pillCls, line, so, exp, atGoal, soFar, title }) {
   const w = v => Math.max(0, Math.min(100, v * 100)) + '%';
@@ -21014,19 +21136,16 @@ function V3TodayLead() {
   return (<div className="v3-home">
     <V3MorningAlerts/>
     <V3SetupChecklist/>
-    <V3BusinessState part="figs"/>
+    {/* 7 Dec: the goal, the actions, then the measures behind plan with the action against each. Yesterday and last week
+        are on Weekly review and Profit & sales; the profit table and what moved profit are on Profit & sales; every
+        measure and the channel table open from Causes */}
+    <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>
     <V3HomeActions q={q} board={board}/>
     {/* 11 Nov: the tracking check sits straight under the actions it affects; it had slipped to the foot of the page */}
     <V3FixFirst kick="Fix this as well"/>
-    <div className="v3-home-two">
-      <V3HomeGoals q={q} gc={gc} unreported={d.unreported_spend}/>
-      <V3BusinessState part="profit"/>
-    </div>
-    <V3NumbersConnect/>
-    <div className="v3-home-two">
-      <V3BusinessState part="moved"/>
-      <V3HomeResults q={q} board={board}/>
-    </div>
+    <V3HomeCauses board={board}/>
+    <V3BusinessState part="signs"/>
+    <V3HomeResults q={q} board={board}/>
   </div>);
 }
 // ── Where every number comes from (UX brief Phase 2, 1111) ──────────────────────────────────────────────────
@@ -27770,12 +27889,12 @@ function V3BusinessState({ part }) {
   const yq = useV3Rows(part === 'figs' ? 'brand-yesterday' : 'brand-yesterday-none', part === 'figs' ? V3_YESTERDAY_Q : V3_NO_READ);
   const [drv, setDrv] = React.useState(null);   // which sign's drivers are open: 'cac', 'ret', 'ly', 'repeat'
   // 17 Nov: a failed read says so once, in the figures part (it used to drop the panels without a word).
-  if (q.err) return part !== 'figs' ? null : <section className="v3-panel"><div className="v3-panel-pad"><V3LoadFailed what="The last 30 days" onRetry={q.retry}/></div></section>;
+  if (q.err) return part !== 'figs' && part !== 'signs' ? null : <section className="v3-panel"><div className="v3-panel-pad"><V3LoadFailed what="The last 30 days" onRetry={q.retry}/></div></section>;
   // 1144: a brand with less than the month the read needs gets V3YoungHero instead; "a month after all costs" would set
   // a month's overheads against its first fortnight of sales
   const youngH = typeof window !== 'undefined' && window.GRETA_HEADLINE && window.GRETA_HEADLINE.setup;
   if (youngH && youngH.young) return null;
-  if (!q.rows) return part === 'detail' || part === 'moved' ? null : <section className="v3-panel" aria-busy="true"><div className="v3-panel-pad"><V3SkeletonRows n={2}/></div></section>;
+  if (!q.rows) return part === 'detail' || part === 'moved' || part === 'signs' ? null : <section className="v3-panel" aria-busy="true"><div className="v3-panel-pad"><V3SkeletonRows n={2}/></div></section>;
   const S = q.rows[0]; if (!S || !S.last_30) return null;
   const L = S.last_30, A = S.ads || {}, U = S.unit || {}, R = S.retention || {}, K = S.basket || {}, P = S.peak, BM = S.benchmarks || {};
   const num = v => (v == null ? null : Number(v));
@@ -27949,17 +28068,18 @@ function V3BusinessState({ part }) {
   const adsOut = n => String(n || '').replace(/ Ads\b/g, '');
   const twPart = !!(TW && TW.ads_missing);
   const hasStats = TW && TW.sales != null && (TW.profit_after_ads != null || (twPart && TW.profit_before_ads != null));
-  if (part === 'figs') {
+  if (part === 'figs' || part === 'signs') {
+    const one = part === 'signs';   // 7 Dec: Home keeps one window, the 30 days
     const wkSer = k => (k ? wk.map(w => w[k]) : []);
     // 18 Nov: the week and the day count goods only (the weekly ladder); the 30 days' Sales carries delivery too
-    const weekly = !hasStats ? [] : twPart
+    const weekly = one || !hasStats ? [] : twPart
       ? [['Product sales', TW.sales, TW.prev_sales, true, 'sales'], ['Ad spend without ' + adsOut(TW.ads_missing), TW.ads, null, null, null], ['Profit before ads', TW.profit_before_ads, null, true, null]]
       : [['Product sales', TW.sales, TW.prev_sales, true, 'sales'], ['Ad spend', TW.ads, TW.prev_ads_missing ? null : TW.prev_ads, null, 'ads'], ['Profit after ads', TW.profit_after_ads, TW.prev_profit_after_ads, true, 'v']];
     // 9 Nov eval: a reason to open Home each morning. The latest closed day, each figure against a typical same weekday.
     // 1316: a day inside a peak reads against the same day last year (fn_brand_yesterday: peak, last_year), as a
     // typical Saturday is no yardstick for Black Friday's second day
     const Y = yq.rows && yq.rows[0], YL = Y && Y.peak && Y.last_year ? Y.last_year : null, YT = YL || (Y && Y.typical);
-    const daily = Y && Y.sales != null ? [['Product sales', Y.sales, YT && YT.sales, true, 'sales', fmtMoney],
+    const daily = !one && Y && Y.sales != null ? [['Product sales', Y.sales, YT && YT.sales, true, 'sales', fmtMoney],
       ['Orders', Y.orders, YT && YT.orders, true, 'orders', fmtCount],
       ...(Y.ads_missing ? [['Ad spend without ' + adsOut(Y.ads_missing), Y.ads, null, null, null, fmtMoney]]
         : Number(Y.ads) > 0 || (YT && Number(YT.ads) > 0) ? [['Ad spend', Y.ads, YT && YT.ads, null, 'ads', fmtMoney]] : []),
@@ -27986,7 +28106,7 @@ function V3BusinessState({ part }) {
         <div className="v3-home-tiles">{signs.slice(0, 4).map(sg => { const t = v3SignTrend(sg);
           return <V3HomeTile key={sg.k} k={v3SignShort(sg)} v={sg.v} dir={t && t.dir} cls={t && t.cls} delta={t ? t.delta : ''} weak={sg.tone === 'weak'}
             pts={(sg.series || []).map(p => p.v)} act={sg.act} title={(t && t.title) || sg.k} m={sg.m}/>; })}</div></div>}
-      {TW && !hasStats && <p className="v3-panel-note">{TW.said}</p>}
+      {!one && TW && !hasStats && <p className="v3-panel-note">{TW.said}</p>}
       {openSign && HP && <div className="v3-home-drv"><V3DriverPanel key={drv} which={drv} points={HP} ctx={openSign.ctx} line={openSign.dline}/></div>}
     </section>);
   }
