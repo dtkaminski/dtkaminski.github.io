@@ -21014,6 +21014,11 @@ function V3HomeCauses({ board }) {
 const V3_PERIODS_Q = (sb, b) => sb.from('cache_daily_cm_ladder')
   .select('day,net_sales,orders,paid_spend,cm3').eq('brand_id', b)
   .gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -760)).order('day', { ascending: true }).limit(1000);
+// Orders as the registered figure counts them (orders_30d: placed in the days, refunded ones included). The profit
+// table leaves out orders refunded in full, so the 30-day row read 9,053 under a tile saying 9,194 (7 Dec).
+const V3_PERIODS_ORD_Q = (sb, b) => sb.from('v_tenant_shopify_daily_agg')
+  .select('day,order_count,refunded_in_full').eq('brand_id', b)
+  .gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -760)).order('day', { ascending: true }).limit(1000);
 // 1367: profit after ads for each of Home's windows, from the function the quarter goal counts (fn_brand_cm_window),
 // so a day with an uncosted line is still valued. Read only where the row's window is this window and its sales agree
 // with the ladder's; until 1367 is applied the read fails and the table shows what it showed before.
@@ -21028,22 +21033,22 @@ function v3PeriodCam(P, row) {
 }
 const V3_PERIOD_TABS = [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']];
 const v3YearBack = iso => (Number(iso.slice(0, 4)) - 1) + iso.slice(4);
-function v3PeriodSum(byDay, a, e, first) {
+function v3PeriodSum(byDay, a, e, first, ordBy) {
   if (!a || !e || a > e || !first || a < first) return null;   // a window from before the shop's first day is not held
   let s = 0, o = 0, ad = 0, p = 0, n = 0, len = 0, pOk = true;
   for (let d = a; d <= e; d = v3IsoAdd(d, 1)) { len++;
     const r = byDay[d]; if (!r) continue; n++;   // a day with no row is a day with no orders
-    s += Number(r.net_sales) || 0; o += Number(r.orders) || 0; ad += Number(r.paid_spend) || 0;
+    s += Number(r.net_sales) || 0; o += ordBy ? (ordBy[d] || 0) : (Number(r.orders) || 0); ad += Number(r.paid_spend) || 0;
     if (r.cm3 == null) pOk = false; else p += Number(r.cm3) || 0; }
   if (!n) return null;
   return { a, e, s, o, ad, p: pOk && n === len ? p : null };   // profit only when every day has been costed
 }
-function v3PeriodWindows(rows, tab, g, base, cam) {
+function v3PeriodWindows(rows, tab, g, base, cam, ordBy) {
   const today = new Date().toISOString().slice(0, 10), byDay = {};
   (rows || []).forEach(r => { const d = String(r.day).slice(0, 10); if (d < today) byDay[d] = r; });
   const days = Object.keys(byDay).sort(); if (!days.length) return null;
   const y = days[days.length - 1];
-  const W = (a, e) => v3PeriodSum(byDay, a, e, days[0]);
+  const W = (a, e) => v3PeriodSum(byDay, a, e, days[0], ordBy);
   if (tab === 'week') {
     const bw = base && base.week && base.week.week_to ? String(base.week.week_to).slice(0, 10) : null;
     let e = bw && bw <= y ? bw : y;
@@ -21068,14 +21073,19 @@ function v3PeriodWindows(rows, tab, g, base, cam) {
   return { now, prev: W(pa, v3IsoAdd(pa, len)), ly: W(v3YearBack(qs), v3YearBack(y)), prevK: 'Last quarter, same days', lyK: 'Same days last year', a: qs, e: y };
 }
 function V3HomePeriods({ q }) {
-  const lad = useV3Rows('home-periods', V3_PERIODS_Q);
+  const lad0 = useV3Rows('home-periods', V3_PERIODS_Q);
+  const ordQ = useV3Rows('home-periods-orders', V3_PERIODS_ORD_Q);
+  // one read for the table: it shows only when both the money and the order count have loaded
+  const lad = { rows: lad0.rows && ordQ.rows ? lad0.rows : null, err: lad0.err || ordQ.err };
+  const ordBy = React.useMemo(() => { if (!ordQ.rows) return null; const m = {};
+    ordQ.rows.forEach(r => { m[String(r.day).slice(0, 10)] = (Number(r.order_count) || 0) + (Number(r.refunded_in_full) || 0); }); return m; }, [ordQ.rows]);
   const st = useV3Rows('brand-state', V3_STATE_Q);
   const [tab, setTab] = React.useState('quarter');
   const g = q && q.rows && q.rows[0];
   const base = st.rows && st.rows[0] && st.rows[0].baseline;
   const hp = useV3Rows('home-periods-cam', V3_PERIODS_CAM_Q);
   const cam = hp.rows && hp.rows[0] ? hp.rows[0] : null;
-  const P0 = lad.rows ? v3PeriodWindows(lad.rows, tab, g, base, cam) : null;
+  const P0 = lad.rows ? v3PeriodWindows(lad.rows, tab, g, base, cam, ordBy) : null;
   // the quarter's own figure is set inside (the goal's); the windows beside it take the row's
   const P = P0 && cam ? (tab === 'quarter' ? (v3PeriodCam({ prev: P0.prev, ly: P0.ly }, cam), P0) : v3PeriodCam(P0, cam)) : P0;
   const head = (<div className="v3-panel-head"><h2>Sales and profit</h2>
