@@ -28146,7 +28146,7 @@ function v3ModelOrganic(A, B, info) {
 // planned and each £1 bringing more or less. Complete days only.
 function v3ModelCalendar(A, P, info) {
   const mA = A.spend > 0 ? A.rev / A.spend : null, mP = P.spend > 0 ? P.rev / P.spend : null;
-  const ok = mA && mP;
+  const ok = mA && mP && !info.part;
   const [pS, pM] = ok ? v3LogParts(P.rev, A.rev, [{ a: P.spend, b: A.spend, sign: 1 }, { a: mP, b: mA, sign: 1 }]) : [A.rev - P.rev, 0];
   return {
     title: A.rev >= P.rev ? 'Why sales are ahead of the plan' : 'Why sales are behind the plan',
@@ -28164,12 +28164,12 @@ function v3ModelCalendar(A, P, info) {
     ] : [{ amt: A.rev - P.rev, k: 'Sales against plan', sub: '', cause: <>sales came in {v3UpDown(P.rev, A.rev, 'above', 'below')} plan</>, against: <>Sales against plan</> }],
     opening: <>For {info.range}, {info.month ? info.month + '’s' : 'the month’s'} plan expected {fmtMoney(P.rev)} of sales by now and {fmtMoney(A.rev)} came in.</>,
     // with a confirmed goal, profit against plan is the goal's figure (the line above the panel), not the month plan's
-    closing: info.goal ? null : <> Profit after ads was {(A.cm < 0 ? '−' : '') + fmtMoney(Math.abs(A.cm))} against {(P.cm < 0 ? '−' : '') + fmtMoney(Math.abs(P.cm))} planned.</>,
+    closing: info.goal || info.part ? null : <> Profit after ads was {(A.cm < 0 ? '−' : '') + fmtMoney(Math.abs(A.cm))} against {(P.cm < 0 ? '−' : '') + fmtMoney(Math.abs(P.cm))} planned.</>,
     rows: [
       ['Sales', P.rev, A.rev, v => fmtMoney(v), 'higher'],
-      ['Ad spend', P.spend, A.spend, v => fmtMoney(v), null],
-      ['Sales from each £1 of ads', mP, mA, v => fmtMoney(v, 2), 'higher'],
-    ].concat(info.goal ? [] : [['Profit after ads', P.cm, A.cm, v => (v < 0 ? '−' : '') + fmtMoney(Math.abs(v)), 'higher']]),
+    ].concat(info.part ? [] : [['Ad spend', P.spend, A.spend, v => fmtMoney(v), null],
+      ['Sales from each £1 of ads', mP, mA, v => fmtMoney(v, 2), 'higher']],
+      info.goal || info.part ? [] : [['Profit after ads', P.cm, A.cm, v => (v < 0 ? '−' : '') + fmtMoney(Math.abs(v)), 'higher']]),
     note: 'The month’s plan, the same one Home, Goal & costs and Growth compare with, spread evenly over the month’s days, against what came in. The calendar below draws its own day-by-day projection, which can differ.',
   };
 }
@@ -28192,7 +28192,12 @@ function V3CalendarStrip() {
   const P = hasMonth ? { rev: Number(S.expected_by_now), spend: Number(Ad && Ad.expected_by_now) || 0, cm: Number(Pa && Pa.expected_by_now) || 0 } : null;
   const range = hasMonth ? v3Day(String(M.start).slice(0, 10)) + ' – ' + v3Day(String(M.counted_through).slice(0, 10)) : '';
   const tone = hasMonth ? v3PlanTone(S.status) : '';
-  const overAds = hasMonth && P.spend > 0 && A.spend > P.spend * 1.1;
+  // 1358: with an ad account not reporting, sales run to the shop's last day; ad spend and profit after ads stop at the
+  // ad accounts' day and say so. No ad day in the month yet: no figure.
+  const adsPart = !!(M && M.ads_missing);
+  const adsTo = adsPart ? 'counted to ' + v3Day(String((Ad && Ad.counted_through) || M.ads_counted_through).slice(0, 10)) : '';
+  const adsHas = !adsPart || !!(Ad && Ad.counted_through);
+  const overAds = hasMonth && !adsPart && P.spend > 0 && A.spend > P.spend * 1.1;
   const goalOn = !!(GV && GV.ahead != null);
   const signed = v => (v < 0 ? '−' : '') + fmtMoney(Math.abs(v));
   // the record behind the forward figures, kept beside them (vw_forecast_error_30d); too few days and there is no figure to show
@@ -28218,8 +28223,8 @@ function V3CalendarStrip() {
       <div className="v3-home-tiles">
         <V3HomeTile k="Sales" v={fmtMoney(A.rev)} dir={S.status === 'on_plan' ? 'flat' : S.status === 'ahead' ? 'up' : 'down'} cls={tone === 'bad' ? 'v3-down' : tone === 'good' && S.status === 'ahead' ? 'v3-up' : ''}
           delta={S.status === 'on_plan' ? fmtMoney(P.rev) + ' by now' : fmtMoney(Math.abs(A.rev - P.rev)) + (A.rev >= P.rev ? ' over plan' : ' under plan')} title={fmtMoney(P.rev) + ' expected by now. ' + (M.basis_note || '')} act={{ open, on: () => setOpen(o => !o) }}/>
-        <V3HomeTile k="Ad spend" v={fmtMoney(A.spend)} dir={overAds ? 'up' : null} cls={overAds ? 'v3-down' : ''} delta={fmtMoney(P.spend) + ' planned by now'}/>
-        {!goalOn && Pa && Pa.status && <V3HomeTile k="Profit after ads" v={signed(A.cm)} cls={v3PlanTone(Pa.status) === 'bad' ? 'v3-down' : ''} delta={signed(P.cm) + ' planned by now'}/>}
+        <V3HomeTile k="Ad spend" v={adsHas ? fmtMoney(A.spend) : FMT_NONE} dir={overAds ? 'up' : null} cls={overAds ? 'v3-down' : ''} delta={adsPart ? adsTo : fmtMoney(P.spend) + ' planned by now'}/>
+        {!goalOn && Pa && Pa.status && <V3HomeTile k="Profit after ads" v={adsHas ? signed(A.cm) : FMT_NONE} cls={v3PlanTone(Pa.status) === 'bad' ? 'v3-down' : ''} delta={adsPart ? adsTo : signed(P.cm) + ' planned by now'}/>}
         {S.plan_total != null && <V3HomeTile k={gpMonthName(M.start) + ' plan'} v={v3GbpRound(S.plan_total)} delta={S.pace_finish != null ? v3GbpRound(S.pace_finish) + ' at today’s pace' : ''} title={[goalOn && Number(TG.goal_sales) > 0 ? 'The plan for your sales goal.' : null, S.pace_basis ? 'At today’s pace: ' + S.pace_basis + '.' : null].filter(Boolean).join(' ') || undefined}/>}
         {wape != null && <V3HomeTile k="Daily forecast error" v={fmtPctN(wape)}
           delta={v3FcNum(Fe.usual_wape) != null && Number(Fe.sale_days) > 0 ? fmtPctN(Number(Fe.usual_wape)) + ' on usual days' : 'last ' + fmtCount(Number(Fe.days)) + ' days' + (Number(Fe.bias) > 0 ? ', low on average' : Number(Fe.bias) < 0 ? ', high on average' : '')}
@@ -28244,7 +28249,7 @@ function V3CalendarStrip() {
           delta={Number(Pk.ly_rest) > 0 ? fmtMoney(Number(Pk.ly_rest)) + ' last year' : ''} title={Pk.forecast_basis || ''}/>}
         {pkLy != null && <V3HomeTile k="Same days last year" v={fmtMoney(pkLy)} delta={Number(Pk.ratio) > 0 ? v3Dp1Num(Number(Pk.ratio)) + '× a normal pace' : ''}/>}
       </div></div>}
-    {open && hasMonth && <div className="v3-home-drv v3-goal-full"><V3DriverPanel fixed={v3ModelCalendar(A, P, { range, month: gpMonthName(M.start), goal: goalOn })}/></div>}
+    {open && hasMonth && <div className="v3-home-drv v3-goal-full"><V3DriverPanel fixed={v3ModelCalendar(A, P, { range, month: gpMonthName(M.start), goal: goalOn, part: adsPart })}/></div>}
   </section>);
 }
 // Review (9 Oct): the week against a typical week, on the Review page's own figures. Kept after ads is
