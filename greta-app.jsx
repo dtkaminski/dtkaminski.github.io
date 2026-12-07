@@ -4054,7 +4054,7 @@ function V3ProfitLead({ view, costsVerified }) {
       {mvSaleT !== mvSaleW && <p className="v3-panel-note">The {len} days before had {mvSaleT ? mvWk(mvSaleT) : 'no sale weeks'}, and these have {mvSaleW ? mvWk(mvSaleW) : 'none'}.</p>}
     </section>}
     <section className="v3-panel" aria-label="Actions">
-      <div className="v3-panel-head"><h2>Actions</h2>{moves.length > 0 && <span className="v3-count">{moves.length}</span>}<span className="v3-muted">From these figures, last 30 days</span>
+      <div className="v3-panel-head"><h2>Actions</h2>{moves.length > 0 && <span className="v3-count">{moves.length}</span>}<span className="v3-muted">From these figures, {v3L30(true)}</span>
         <button type="button" className="v3-panel-link" onClick={() => window.__oiNav && window.__oiNav('actions', 'queue')}>View all</button></div>
       {moves.length ? <table className="v3-home-table">
         <thead><tr><th>Action</th>{moves.some(m => m.worth) && <th className="r">Worth</th>}{moves.some(m => m.conf) && <th>Confidence</th>}<th><span className="v3-sr-only">Open</span></th></tr></thead>
@@ -15765,7 +15765,8 @@ function ConnectionsPanel(){
           const syncN = syncMs == null ? null : Math.floor(syncMs / 86400000);
           const n = conn ? syncN : dataN;
           const c = sevVar(n);
-          const lbl = conn ? (syncN == null ? 'Never synced' : syncN <= 1 ? 'Fresh' : syncN <= 4 ? 'Sync overdue' : 'Stale') : sevLabel(dataN);
+          const broken = !conn && !!s.provider && dataN != null && dataN > 1 && LIVE_CONNS.some(x => x.provider === s.provider && x.status !== 'active');
+          const lbl = broken ? 'Reconnect' : conn ? (syncN == null ? 'Never synced' : syncN <= 1 ? 'Fresh' : syncN <= 4 ? 'Sync overdue' : 'Stale') : sevLabel(dataN);
           const ageStr = s.last == null ? '—' : dataN === 0 ? 'today' : dataN === 1 ? '1 day ago' : dataN + ' days ago';
           const syncStr = syncMs == null ? null : syncMs < 3600000 ? 'just now' : syncMs < 86400000 ? Math.floor(syncMs/3600000) + 'h ago' : syncN + 'd ago';
 
@@ -15789,7 +15790,7 @@ function ConnectionsPanel(){
               </div>
               {(conn || s.last != null) && <div className="v3-conn-meta">
                 {conn ? 'Connected' + (conn.account_label ? ', ' + v3AccountWords(conn.account_label) : '') + (syncStr ? ', synced ' + syncStr : '') + ', ' : ''}
-                {s.id === 'shopify' ? 'last order' : 'last data'} {ageStr}
+                {broken ? 'No data since ' + v3Day(new Date(Date.now() - dataN * 864e5).toISOString().slice(0, 10)) : (s.id === 'shopify' ? 'last order' : 'last data') + ' ' + ageStr}
               </div>}
               <div className="v3-conn-desc">{s.description}</div>
             </div>
@@ -26405,6 +26406,11 @@ function V3Review() {
   if (wk.length < 10) return <div className="v3-empty">The weekly review starts once there are ten full weeks of sales to compare with.</div>;
   // One basis: the registered week_sales, which Ask and the weekly email say, is sales before delivery, and so is every
   // week in the ladder. This page alone scaled them up for delivery (£84,693 against £84,168 on Halden, 4 Nov).
+  // A week that starts after an ad account stopped reporting has no ad total: its spend is the other accounts' and its
+  // profit after ads is not known. It is named, drawn without a profit point, and left out of the typical week.
+  { const dk = ((((stq.rows || [])[0] || {}).freshness || {}).sources || []).filter(x => x && x.state === 'stale' && /^(meta|google_ads|tiktok)$/.test(x.feed) && x.last_day);
+    if (dk.length) { const from = dk.map(x => String(x.last_day).slice(0, 10)).sort()[0], nm = dk.map(x => String(x.name).replace(/ Ads\b/, '')).join(' and ');
+      wk.forEach(w => { if (!w.part && w.start > from) { w.before = w.kept != null ? w.kept + (Number(w.spend) || 0) : null; w.kept = null; w.part = nm; } }); } }
   const i = Math.max(9, wk.length - 1 - back), W = wk[i];
   // The last full week reads the figure Today shows (state.this_week: product, order and ad costs), so the
   // two pages give one result for the same week. Earlier weeks keep the 30-day rate.
@@ -26412,7 +26418,7 @@ function V3Review() {
   { const TW = ((stq.rows || [])[0] || {}).this_week, wsR = v3Fig('week_sales', figR.rows).value, wpR = v3Fig('week_profit_after_ads', figR.rows).value;
     // 1356: a week an ad account has not reported has no ad total and no profit after ads; the ladder's own figure counts
     // the accounts that did report as all of it. What is known is shown and named.
-    if (TW && TW.week_from === W.start && TW.ads_missing) Object.assign(W, { sales: wsR != null ? wsR : Number(TW.sales), spend: TW.ads != null ? Number(TW.ads) : null, kept: null, before: TW.profit_before_ads != null ? Number(TW.profit_before_ads) : null, part: String(TW.ads_missing).replace(/ Ads/g, '') });
+    if (TW && TW.week_from === W.start && TW.ads_missing) Object.assign(W, { sales: wsR != null ? wsR : Number(TW.sales), spend: TW.ads != null ? Number(TW.ads) : null, kept: null, before: TW.profit_before_ads != null ? Number(TW.profit_before_ads) : null, part: String(TW.ads_missing).replace(/ Ads\b/g, '') });
     else if (TW && TW.week_from === W.start && (wpR != null || TW.profit_after_ads != null)) Object.assign(W, { sales: wsR != null ? wsR : Number(TW.sales), spend: Number(TW.ads), kept: wpR != null ? wpR : Number(TW.profit_after_ads) }); }
   // A typical week: the middle of the eight most recent weeks before this one, leaving out sale-sized
   // weeks (over 1.4x the middle of the sixteen before). frkl's August sale ran three weeks near double;
@@ -26420,7 +26426,7 @@ function V3Review() {
   // the brand runs a small one most weeks. 3 Nov: a week the server reads as sold 15% or more below usual
   // prices goes too. Halden's two September sale weeks were not big enough to trip the size test and kept
   // almost nothing, so a typical week read £1,252 too low and a 7% rise in sales looked unexplained.
-  const prev16 = wk.slice(Math.max(0, i - 16), i), m16 = v3Med(prev16.map(w => w.sales));
+  const prev16 = wk.slice(Math.max(0, i - 16), i).filter(w => !w.part), m16 = v3Med(prev16.map(w => w.sales));
   const clean = prev16.filter(w => !w.sale && !(m16 > 0 && w.sales > m16 * 1.4));
   const prev8 = (clean.length >= 6 ? clean : prev16).slice(-8);
   const leftOut = clean.length >= 6 ? prev16.filter(w => w.start >= prev8[0].start && !clean.includes(w)).length : 0;
@@ -29782,6 +29788,8 @@ function V3FixFirst({ kick }) {
   const r = v3FixFirstRow(q.rows);
   const more = q.rows.length - 1;
   const live = board.rows ? v3LiveRows(board.rows) : [];
+  // 7 Dec eval: "Reconnect Meta" stood in the banner, here and on the board. A row the board already shows is not said again.
+  if (!board.rows || live.some(x => x.external_id === r.external_id)) return null;
   const hit = r.external_id !== 'tracking-coverage' ? [] : live.map(x => ({ x, i: (v3BoardRank(live, x.external_id) || 0) - 1 })).filter(o => o.i >= 0 && /^(order-cost|paid-landing)-/.test(o.x.external_id))
     .filter((o, k, A) => A.findIndex(p => p.i === o.i) === k);
   // One line and a fold: the full finding ran to a screen and a half on a phone (2026-10-06).
