@@ -2843,6 +2843,7 @@ td.v3-tpl-fig { font-weight: var(--weight-normal); white-space: nowrap; }
 .v3-home-causetbl .v3-home-title { display: flex; align-items: center; gap: var(--space-2); }
 .v3-home-causeact { min-width: 0; }
 .v3-home-cause-act { text-align: left; font-size: var(--text-sm); line-height: var(--leading-snug); }
+.v3-home-cause-why { display: block; font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--text-secondary); margin-bottom: var(--space-1); }
 .v3-home-cause-act i { font-style: normal; font-family: var(--font-figure); color: var(--color-muted); margin-right: var(--space-2); }
 @media (max-width: 1180px) {
   .v3-home-gca tr { grid-template-columns: var(--size-home-worth) var(--size-home-basis) minmax(0, 1fr) var(--size-home-status) auto; }

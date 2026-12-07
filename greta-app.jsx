@@ -20971,7 +20971,14 @@ function V3HomeCauses({ board }) {
   const note = W && W.cause_kind !== 'on_track' && W.cause ? W.cause : null;
   // one action often answers several measures on the walk: it is named on the first and the rest say so
   const act = (e, i) => {
-    if (!e.action) return <span className="v3-pill v3-pill-none">None raised</span>;
+    if (!e.action) {
+      // 1362: a cause with no action says why, and names the row to do first when there is one
+      const na = e.no_action, sr = na && na.see ? rowsOf.find(x => x.external_id === na.see) : null;
+      if (!na || !na.reason) return <span className="v3-pill v3-pill-none">None raised</span>;
+      return (<><span className="v3-home-cause-why">{na.reason}</span>
+        {sr && <button type="button" className="v3-linkbtn v3-home-cause-act" onClick={() => window.__oiGo && window.__oiGo('actions', null, sr.external_id)}>
+          {v3SplitTitle(v3PlainAction(Object.assign({}, sr, { plan: null })).title)[0]}</button>}</>);
+    }
     if (i > 0 && shown[i - 1].action && shown[i - 1].action.external_id === e.action.external_id) return <span className="v3-muted">As above</span>;
     const r = rowsOf.find(x => x.external_id === e.action.external_id);
     if (!r) return <span className="v3-pill v3-pill-none">None open</span>;
