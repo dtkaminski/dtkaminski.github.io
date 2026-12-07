@@ -11562,7 +11562,7 @@ function v3BoardLoad(){
     .eq('brand_id', b).order(byRank ? 'board_rank' : 'cm_gbp', byRank ? { ascending: true } : { ascending: false, nullsFirst: false });
   // 0991: the unpriced lane rides on Today's call; without it, one read of the view
   const askLane = () => sb.from('vw_brand_action_unpriced')
-    .select('external_id,description,priority,category,origin,step1,playbook,days_open,rung,lane,lane_kind,lane_said,due_on,days_to_due,lane_rank,anatomy_category,evidence_reasons')
+    .select('external_id,description,priority,category,origin,step1,playbook,days_open,rung,lane,lane_kind,lane_said,due_on,days_to_due,lane_rank,anatomy_category,evidence_reasons,gbp_at_stake,lane_check')
     .eq('brand_id', b).order('lane_rank', { ascending: true })
     .then(r => (r && !r.error && Array.isArray(r.data)) ? r.data : [], () => []);
   // 0926: the board from Today's one call when it has rows, else the live read
@@ -20835,7 +20835,9 @@ function V3HomeActions({ q, board }) {
   // 11 Nov: a shop with no priced move still has things to do (costs to enter, a pre-order to place). Home said
   // "No open actions" while Actions listed four. With no priced move, the rows with no figure show here.
   const laneAll = Array.isArray(board.unpriced) ? board.unpriced : [];
-  const lane = moves.length ? laneAll.filter(r => r.due_on) : laneAll.slice(0, 4);
+  // 1361: a row with no figure of its own still shows here when it names a check and has pounds behind it (the
+  // offer row answers the main cause on frkl and Halden and was only on Actions)
+  const lane = moves.length ? laneAll.filter(r => r.due_on || (r.lane_check && Number(r.gbp_at_stake) > 0)) : laneAll.slice(0, 4);
   const total = v3LiveRows(board.rows).length || (moves.length ? 0 : laneAll.length);
   if (!moves.length && !lane.length) {
     const fx = v3FixFirstRow(ff.rows);
@@ -20866,7 +20868,11 @@ function V3HomeActions({ q, board }) {
           <td className="v3-home-because" data-k="Because">{v3RowBecause(lights.L, a.external_id) || v3CategoryWords(a.category)}</td>
           <td className="v3-home-worth" data-k={a.due_on ? 'Due' : 'Worth'}><b>{a.due_on ? v3DueWords(a, true) : 'No figure'}</b></td>
           <td className="v3-home-basis" data-k="Confidence"><V3Conf state="held" detail="There is no figure for this yet."/></td>
-          <td className="v3-home-check" data-k="Check">–</td>
+          <td className="v3-home-check" data-k="Check">{(() => { const c = a.lane_check;
+            if (!c || !c.label) return '–';
+            const on = Number(c.days) > 0 ? v3IsoAdd(new Date().toISOString().slice(0, 10), Number(c.days)) : null;
+            const line = Number.isFinite(Number(c.target)) && c.target != null ? '£' + Number(c.target).toLocaleString('en-GB') + (c.direction === 'down' ? ' or under' : ' or over') : '';
+            return <><b>{c.label}</b><small>{[line, on ? 'by ' + v3Day(on) : ''].filter(Boolean).join(' ')}</small></>; })()}</td>
           <td className="v3-home-status"/>
           <td className="v3-home-open"><button type="button" className="v3-btn v3-btn-sm" onClick={() => window.__oiNav && window.__oiNav('actions', 'queue')}>Open Actions</button></td>
         </tr>))}
