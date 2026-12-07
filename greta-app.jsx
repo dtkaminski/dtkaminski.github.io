@@ -3675,8 +3675,10 @@ function V3VisitsKPI({ fallback }) {
 // kept (keptShare, as Overview values the period before): one margin for every window read Halden's September
 // sale as its best month (£103,164) when its own days kept £51,744. A window with too few days stops the run,
 // as v3TypicalMonth's does. k is the delivery basis, other the other marketing taken off. Not registered figures.
-const V3_LADDER_ORD_Q = (sb, b) => sb.from('cache_daily_cm_ladder')
-  .select('day,orders').eq('brand_id', b).gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -400)).order('day', { ascending: true }).limit(1000);
+// Orders as the registered figure counts them (orders_30d: placed in the days, refunded ones included). The profit
+// table leaves out orders refunded in full, so this page read 9,053 beside Home's 9,194 (7 Dec eval).
+const V3_LADDER_ORD_Q = (sb, b) => sb.from('v_tenant_shopify_daily_agg')
+  .select('day,order_count,refunded_in_full').eq('brand_id', b).gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -400)).order('day', { ascending: true }).limit(1000);
 function v3ProfitWindows(rows, keptShare, fallback, len, end, k, other) {
   if (!rows || !(len > 0)) return null;
   const today = new Date().toISOString().slice(0, 10), byDay = {};
@@ -3744,7 +3746,7 @@ function v3TileAgainst(k, v, was, up, ser, fmt) {
 function V3ProfitLead({ view, costsVerified }) {
   const H = (typeof window !== 'undefined' && window.GRETA_HEADLINE) || null;
   const lad = useV3Rows('profit-ladder', V3_LADDER_Q);
-  const ladO = useV3Rows('profit-ladder-orders', V3_LADDER_ORD_Q);
+  const ladO = useV3Rows('profit-orders-placed', V3_LADDER_ORD_Q);
   // The quarter plan at today's ad budget (shared with Goal & costs and Growth plan), last year's
   // months and the cost checks: the lead's first move and the caveat under the figure.
   const { pace } = useV3Goal({ goalPlan: false });
@@ -3904,7 +3906,7 @@ function V3ProfitLead({ view, costsVerified }) {
   // What moved profit after ads: the period shown against the one before (the By period table's two newest rows),
   // split as Weekly review splits a week. 7 Nov: replaces four folds that read the same profit four ways.
   const mvW = wins && wins.length >= 2 ? wins[wins.length - 1] : null, mvT = mvW ? wins[wins.length - 2] : null;
-  const mvOrd = w => { if (!ladO.rows || !w) return 0; let o = 0; ladO.rows.forEach(r => { const d = String(r.day).slice(0, 10); if (d >= w.s && d <= w.e) o += Number(r.orders) || 0; }); return o; };
+  const mvOrd = w => { if (!ladO.rows || !w) return 0; let o = 0; ladO.rows.forEach(r => { const d = String(r.day).slice(0, 10); if (d >= w.s && d <= w.e) o += (Number(r.order_count) || 0) + (Number(r.refunded_in_full) || 0); }); return o; };
   const mvOth = onFig ? other : 0, mvRate = w => (w && w.sales > 0 && w.kept != null ? (w.kept + w.spend + mvOth) / w.sales : null);
   // Each period on its own margin, or no split: one margin on both read a sale month as a fall in profit (2 Nov)
   const mvOwn = w => !!(view && view.keptShare && view.keptShare(w.s, w.e) != null);
