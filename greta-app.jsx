@@ -21012,6 +21012,18 @@ function V3HomeCauses({ board }) {
 const V3_PERIODS_Q = (sb, b) => sb.from('cache_daily_cm_ladder')
   .select('day,net_sales,orders,paid_spend,cm3').eq('brand_id', b)
   .gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -760)).order('day', { ascending: true }).limit(1000);
+// 1367: profit after ads for each of Home's windows, from the function the quarter goal counts (fn_brand_cm_window),
+// so a day with an uncosted line is still valued. Read only where the row's window is this window and its sales agree
+// with the ladder's; until 1367 is applied the read fails and the table shows what it showed before.
+const V3_PERIODS_CAM_Q = (sb, b) => sb.from('cache_home_periods').select('through,windows').eq('brand_id', b).limit(1);
+function v3PeriodCam(P, row) {
+  if (!P || !row || !Array.isArray(row.windows)) return P;
+  const by = {}; row.windows.forEach(w => { by[w.d0 + '|' + w.d1] = w; });
+  ['now', 'prev', 'ly'].forEach(k => { const w = P[k]; if (!w) return;
+    const c = by[w.a + '|' + w.e];
+    w.p = c && c.cam != null && Math.abs(Number(c.sales) - w.s) <= Math.max(1, Math.abs(w.s) * 0.005) ? Number(c.cam) : null; });
+  return P;
+}
 const V3_PERIOD_TABS = [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']];
 const v3YearBack = iso => (Number(iso.slice(0, 4)) - 1) + iso.slice(4);
 function v3PeriodSum(byDay, a, e, first) {
@@ -21024,7 +21036,7 @@ function v3PeriodSum(byDay, a, e, first) {
   if (!n) return null;
   return { a, e, s, o, ad, p: pOk && n === len ? p : null };   // profit only when every day has been costed
 }
-function v3PeriodWindows(rows, tab, g, base) {
+function v3PeriodWindows(rows, tab, g, base, cam) {
   const today = new Date().toISOString().slice(0, 10), byDay = {};
   (rows || []).forEach(r => { const d = String(r.day).slice(0, 10); if (d < today) byDay[d] = r; });
   const days = Object.keys(byDay).sort(); if (!days.length) return null;
@@ -21046,6 +21058,7 @@ function v3PeriodWindows(rows, tab, g, base) {
   const pd = new Date(qs + 'T00:00:00Z'); pd.setUTCMonth(pd.getUTCMonth() - 3);
   const pa = pd.toISOString().slice(0, 10), len = Math.round((new Date(y + 'T00:00:00Z') - new Date(qs + 'T00:00:00Z')) / 864e5);
   const now = W(qs, y);
+  if (now && cam) v3PeriodCam({ now }, cam);
   // the quarter's profit is the goal's own figure: the ladder holds profit for recent days only
   // and where the two differ the row gives no percentage: the periods beside it are on the ladder's basis
   if (now && g && g.so_far != null && String(g.period_start || '').slice(0, 10) === qs) {
@@ -21058,7 +21071,11 @@ function V3HomePeriods({ q }) {
   const [tab, setTab] = React.useState('quarter');
   const g = q && q.rows && q.rows[0];
   const base = st.rows && st.rows[0] && st.rows[0].baseline;
-  const P = lad.rows ? v3PeriodWindows(lad.rows, tab, g, base) : null;
+  const hp = useV3Rows('home-periods-cam', V3_PERIODS_CAM_Q);
+  const cam = hp.rows && hp.rows[0] ? hp.rows[0] : null;
+  const P0 = lad.rows ? v3PeriodWindows(lad.rows, tab, g, base, cam) : null;
+  // the quarter's own figure is set inside (the goal's); the windows beside it take the row's
+  const P = P0 && cam ? (tab === 'quarter' ? (v3PeriodCam({ prev: P0.prev, ly: P0.ly }, cam), P0) : v3PeriodCam(P0, cam)) : P0;
   const head = (<div className="v3-panel-head"><h2>Sales and profit</h2>
     {P && <span className="v3-muted">{v3Day(P.a)} to {v3Day(P.e)}</span>}
     <div className="v3-seg v3-home-periods-seg" role="group" aria-label="Period">{V3_PERIOD_TABS.map(t =>
