@@ -26407,7 +26407,10 @@ function V3Review() {
   // two pages give one result for the same week. Earlier weeks keep the 30-day rate.
   // 1080: week_sales and week_profit_after_ads, when the state's week is this one
   { const TW = ((stq.rows || [])[0] || {}).this_week, wsR = v3Fig('week_sales', figR.rows).value, wpR = v3Fig('week_profit_after_ads', figR.rows).value;
-    if (TW && TW.week_from === W.start && (wpR != null || TW.profit_after_ads != null)) Object.assign(W, { sales: wsR != null ? wsR : Number(TW.sales), spend: Number(TW.ads), kept: wpR != null ? wpR : Number(TW.profit_after_ads) }); }
+    // 1356: a week an ad account has not reported has no ad total and no profit after ads; the ladder's own figure counts
+    // the accounts that did report as all of it. What is known is shown and named.
+    if (TW && TW.week_from === W.start && TW.ads_missing) Object.assign(W, { sales: wsR != null ? wsR : Number(TW.sales), spend: TW.ads != null ? Number(TW.ads) : null, kept: null, before: TW.profit_before_ads != null ? Number(TW.profit_before_ads) : null, part: String(TW.ads_missing).replace(/ Ads/g, '') });
+    else if (TW && TW.week_from === W.start && (wpR != null || TW.profit_after_ads != null)) Object.assign(W, { sales: wsR != null ? wsR : Number(TW.sales), spend: Number(TW.ads), kept: wpR != null ? wpR : Number(TW.profit_after_ads) }); }
   // A typical week: the middle of the eight most recent weeks before this one, leaving out sale-sized
   // weeks (over 1.4x the middle of the sixteen before). frkl's August sale ran three weeks near double;
   // counted in, they made a normal October week read as half a typical one. Promos are not the test:
@@ -26428,9 +26431,9 @@ function V3Review() {
   const orders = ordOf(W);
   const rateW = W.rate != null ? W.rate : null, rateT = prev8.every(w => w.rate != null) ? v3Med(prev8.map(w => w.rate)) : null;
   const promoIn = (from, to) => (ext.rows || []).some(r => { const k = String(r.ts).slice(0, 10); return k >= from && k <= to; });
-  const mer = W.spend > 0 ? W.sales / W.spend : null, tMer = T.spend > 0 ? T.sales / T.spend : null;
+  const mer = !W.part && W.spend > 0 ? W.sales / W.spend : null, tMer = T.spend > 0 ? T.sales / T.spend : null;
   const range = v3Day(W.start) + ' – ' + v3Day(W.end, true);
-  const withMer = w => ({ ...w, label: v3Day(w.start), orders: ordOf(w), mer: w.spend > 0 ? Math.round(w.sales / w.spend * 100) / 100 : null });
+  const withMer = w => ({ ...w, label: v3Day(w.start), orders: ordOf(w), mer: !w.part && w.spend > 0 ? Math.round(w.sales / w.spend * 100) / 100 : null });
   // The chart stays on the latest weeks while the week picked is among them, so a click does not move what was clicked.
   const lastI = i >= wk.length - 12 ? wk.length - 1 : i;
   const t12 = wk.slice(Math.max(0, lastI - 11), lastI + 1).map(withMer);
@@ -26438,7 +26441,7 @@ function V3Review() {
   const pickFrom = e => { const p = e && e.activePayload && e.activePayload[0] && e.activePayload[0].payload; if (!p) return; const k = wk.findIndex(w => w.start === p.start); if (k >= 9) { setBack(wk.length - 1 - k); setDrv(null); } };
   const dim = w => (back > 0 && w.start !== W.start ? 0.4 : 1);
   const tip = ({ active, payload }) => { if (!active || !payload || !payload.length) return null; const p = payload[0].payload;
-    return (<div className="v3-tip"><b>Week of {v3Day(p.start, true)}</b><span>Sales <em>{fmtMoney(p.sales)}</em></span><span>Ad spend <em>{fmtMoney(p.spend)}</em></span><span>Profit after ads <em>{fmtMoney(p.kept)}</em></span>
+    return (<div className="v3-tip"><b>Week of {v3Day(p.start, true)}</b><span>Sales <em>{fmtMoney(p.sales)}</em></span><span>{p.part ? 'Ad spend without ' + p.part : 'Ad spend'} <em>{p.spend == null ? FMT_NONE : fmtMoney(p.spend)}</em></span><span>Profit after ads <em>{p.kept == null ? FMT_NONE : fmtMoney(p.kept)}</em></span>
       <span>Sales per £1 of ads <em>{p.mer == null ? FMT_NONE : fmtMoney(p.mer, 2)}</em></span></div>); };
 
   // The strip: the week against a typical week.
@@ -26446,7 +26449,7 @@ function V3Review() {
   const pts = k => spark.map(w => w[k]);
   const tile = (k, v, typ, up, key, fmt, act) => { const ch = typ ? (v - typ) / Math.abs(typ) : null; const dir = ch == null || Math.abs(ch) < 0.03 ? 'flat' : ch > 0 ? 'up' : 'down';
     return <V3HomeTile key={k} k={k} v={v == null ? FMT_NONE : fmt(v)} dir={dir} cls={up == null || dir === 'flat' ? '' : (dir === 'up') === up ? 'v3-up' : 'v3-down'} delta={typ == null ? '' : 'typical ' + fmt(typ)} pts={pts(key)} act={act}/>; };
-  const weekM = T.sales > 0 && cmr != null ? v3ModelWeek({ ...W, orders }, T, cmr, { range, n: prev8.length, leftOut, sale: promoIn(W.start, W.end) && W.sales > T.sales * 1.25 }) : null;
+  const weekM = !W.part && T.sales > 0 && cmr != null ? v3ModelWeek({ ...W, orders }, T, cmr, { range, n: prev8.length, leftOut, sale: promoIn(W.start, W.end) && W.sales > T.sales * 1.25 }) : null;
   // The last 30 days beside it, each opening what drives it.
   const S0 = stq.rows && stq.rows[0];
   const SG = S0 && S0.last_30 && hq.rows ? v3BuildSigns(S0, hq.rows[0] && hq.rows[0].history, { lad }) : null;
@@ -26488,9 +26491,11 @@ function V3Review() {
         <div className="v3-home-group-h">{back === 0 ? 'Last full week' : 'Week shown'}<span>against a typical week</span></div>
         <div className="v3-home-tiles">
           {tile('Sales', W.sales, T.sales, true, 'sales', fmtMoney)}
-          {tile('Ad spend', W.spend, T.spend, T.spend > 0 && W.spend / T.spend > 1.25 ? false : null, 'spend', fmtMoney)}
-          {tile('Profit after ads', W.kept, T.kept, true, 'kept', fmtMoney, weekM ? { open: drv === 'week', on: () => setDrv(o => (o === 'week' ? null : 'week')) } : null)}
-          <V3HomeTile key="mer" k="Sales per £1 of ads" v={mer == null ? FMT_NONE : money2(mer)} weak={mer != null && be && mer < be} delta={be ? 'break-even ' + money2(be) : tMer != null ? 'typical ' + money2(tMer) : ''} pts={pts('mer')}/>
+          {W.part ? <V3HomeTile key="spend" k={'Ad spend without ' + W.part} v={W.spend == null ? FMT_NONE : fmtMoney(W.spend)} delta=""/>
+            : tile('Ad spend', W.spend, T.spend, T.spend > 0 && W.spend / T.spend > 1.25 ? false : null, 'spend', fmtMoney)}
+          {W.part ? <V3HomeTile key="kept" k="Profit before ads" v={W.before == null ? FMT_NONE : fmtMoney(W.before)} delta=""/>
+            : tile('Profit after ads', W.kept, T.kept, true, 'kept', fmtMoney, weekM ? { open: drv === 'week', on: () => setDrv(o => (o === 'week' ? null : 'week')) } : null)}
+          <V3HomeTile key="mer" k="Sales per £1 of ads" v={mer == null ? FMT_NONE : money2(mer)} weak={mer != null && be && mer < be} delta={W.part ? '' : be ? 'break-even ' + money2(be) : tMer != null ? 'typical ' + money2(tMer) : ''} pts={pts('mer')}/>
           {orders > 0 && tile('Orders', orders, T.orders, true, 'orders', count)}
         </div></div>
       {signs.length > 0 && <div className="v3-home-group" style={{ '--n': signs.length }}>
@@ -27968,7 +27973,7 @@ function V3BusinessState({ part }) {
             delta={t.delta} title={t.title} pts={wkSer(key)}/>;
         })}</div></div>}
       {signs.length > 0 && <div className="v3-home-group" style={{ '--n': Math.min(signs.length, 4) }}>
-        <div className="v3-home-group-h">Last 30 days</div>
+        <div className="v3-home-group-h">Last 30 days{(() => { const to = String((window.GRETA_HEADLINE || {}).window_to || '').slice(0, 10), y = new Date(Date.now() - 864e5).toISOString().slice(0, 10); return to && to < y ? <span>to {v3Day(to)}</span> : null; })()}</div>
         <div className="v3-home-tiles">{signs.slice(0, 4).map(sg => { const t = v3SignTrend(sg);
           return <V3HomeTile key={sg.k} k={v3SignShort(sg)} v={sg.v} dir={t && t.dir} cls={t && t.cls} delta={t ? t.delta : ''} weak={sg.tone === 'weak'}
             pts={(sg.series || []).map(p => p.v)} act={sg.act} title={(t && t.title) || sg.k} m={sg.m}/>; })}</div></div>}
