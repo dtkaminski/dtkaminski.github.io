@@ -20959,9 +20959,8 @@ function V3HomeCauses({ board }) {
   const { L, err } = useV3Lights();
   const [open, setOpen] = React.useState(null);
   const [all, setAll] = React.useState(false);
-  const [map, setMap] = React.useState(false);
   const head = (<div className="v3-panel-head"><h2>Causes</h2><span className="v3-muted">{v3L30()}, against plan</span>
-    {L && <button type="button" className="v3-panel-link" aria-expanded={map} onClick={() => setMap(o => !o)}>{map ? 'Hide all measures' : 'All measures'}</button>}</div>);
+</div>);
   if (err) return <section className="v3-panel" aria-label="Causes">{head}<p className="v3-panel-note">Causes could not load. Refresh the page to try again.</p></section>;
   if (!L) return <section className="v3-panel" aria-label="Causes" aria-busy="true">{head}<div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
   const rows = v3HomeCauseRows(L), shown = all ? rows : rows.slice(0, 6);
@@ -21001,8 +21000,91 @@ function V3HomeCauses({ board }) {
       {rows.length > shown.length && <p className="v3-panel-note"><button type="button" className="v3-panel-link" onClick={() => setAll(true)}>{fmtCount(rows.length - shown.length)} more behind plan</button></p>}
       {open && <V3WhyPanel key={open.id} e={open} onClose={() => setOpen(null)}/>}
     </section>
-    {map && <V3NumbersConnect/>}
   </>);
+}
+// ── Home: this period against the one before and the same one last year (7 Dec) ─────────────────────────────
+// Dan, 7 Dec: Home showed the quarter goal and nothing else to compare against; an owner also asks what this week,
+// month, quarter and year did against the one before and against last year. One read of the daily ladder, cut four
+// ways. Sales, orders and ad spend are held for every day; profit after ads is held only for recent days, so a
+// window with a day missing says so. The quarter's profit is the goal strip's own figure. The week is the last
+// complete Monday-to-Sunday week (state.baseline.week, 1226) and its changes carry no colour: one week against the
+// next is mostly noise, so the note gives the usual week and its normal range.
+const V3_PERIODS_Q = (sb, b) => sb.from('cache_daily_cm_ladder')
+  .select('day,net_sales,orders,paid_spend,cm3').eq('brand_id', b)
+  .gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -760)).order('day', { ascending: true }).limit(1000);
+const V3_PERIOD_TABS = [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']];
+const v3YearBack = iso => (Number(iso.slice(0, 4)) - 1) + iso.slice(4);
+function v3PeriodSum(byDay, a, e, first) {
+  if (!a || !e || a > e || !first || a < first) return null;   // a window from before the shop's first day is not held
+  let s = 0, o = 0, ad = 0, p = 0, n = 0, len = 0, pOk = true;
+  for (let d = a; d <= e; d = v3IsoAdd(d, 1)) { len++;
+    const r = byDay[d]; if (!r) continue; n++;   // a day with no row is a day with no orders
+    s += Number(r.net_sales) || 0; o += Number(r.orders) || 0; ad += Number(r.paid_spend) || 0;
+    if (r.cm3 == null) pOk = false; else p += Number(r.cm3) || 0; }
+  if (!n) return null;
+  return { a, e, s, o, ad, p: pOk && n === len ? p : null };   // profit only when every day has been costed
+}
+function v3PeriodWindows(rows, tab, g, base) {
+  const today = new Date().toISOString().slice(0, 10), byDay = {};
+  (rows || []).forEach(r => { const d = String(r.day).slice(0, 10); if (d < today) byDay[d] = r; });
+  const days = Object.keys(byDay).sort(); if (!days.length) return null;
+  const y = days[days.length - 1];
+  const W = (a, e) => v3PeriodSum(byDay, a, e, days[0]);
+  if (tab === 'week') {
+    const bw = base && base.week && base.week.week_to ? String(base.week.week_to).slice(0, 10) : null;
+    let e = bw && bw <= y ? bw : y;
+    if (!bw) while (new Date(e + 'T00:00:00Z').getUTCDay() !== 0) e = v3IsoAdd(e, -1);
+    const a = v3IsoAdd(e, -6);
+    return { now: W(a, e), prev: W(v3IsoAdd(a, -7), v3IsoAdd(e, -7)), ly: W(v3IsoAdd(a, -364), v3IsoAdd(e, -364)), prevK: 'Week before', lyK: 'Same week last year', a, e };
+  }
+  if (tab === 'month') { const a = v3IsoAdd(y, -29);
+    return { now: W(a, y), prev: W(v3IsoAdd(a, -30), v3IsoAdd(a, -1)), ly: W(v3YearBack(a), v3YearBack(y)), prevK: '30 days before', lyK: 'Same 30 days last year', a, e: y }; }
+  if (tab === 'year') { const a = v3IsoAdd(y, -364);
+    return { now: W(a, y), prev: W(v3IsoAdd(a, -365), v3IsoAdd(a, -1)), ly: null, prevK: '12 months before', lyK: null, a, e: y }; }
+  const qs = g && g.period_start ? String(g.period_start).slice(0, 10) : y.slice(0, 5) + String(Math.floor((Number(y.slice(5, 7)) - 1) / 3) * 3 + 1).padStart(2, '0') + '-01';
+  if (qs > y) return null;
+  const pd = new Date(qs + 'T00:00:00Z'); pd.setUTCMonth(pd.getUTCMonth() - 3);
+  const pa = pd.toISOString().slice(0, 10), len = Math.round((new Date(y + 'T00:00:00Z') - new Date(qs + 'T00:00:00Z')) / 864e5);
+  const now = W(qs, y);
+  // the quarter's profit is the goal's own figure: the ladder holds profit for recent days only
+  // and where the two differ the row gives no percentage: the periods beside it are on the ladder's basis
+  if (now && g && g.so_far != null && String(g.period_start || '').slice(0, 10) === qs) {
+    const sf = Number(g.so_far); now.pMixed = now.p == null || Math.abs(now.p - sf) > Math.abs(sf) * 0.02; now.p = sf; }
+  return { now, prev: W(pa, v3IsoAdd(pa, len)), ly: W(v3YearBack(qs), v3YearBack(y)), prevK: 'Last quarter, same days', lyK: 'Same days last year', a: qs, e: y };
+}
+function V3HomePeriods({ q }) {
+  const lad = useV3Rows('home-periods', V3_PERIODS_Q);
+  const st = useV3Rows('brand-state', V3_STATE_Q);
+  const [tab, setTab] = React.useState('quarter');
+  const g = q && q.rows && q.rows[0];
+  const base = st.rows && st.rows[0] && st.rows[0].baseline;
+  const P = lad.rows ? v3PeriodWindows(lad.rows, tab, g, base) : null;
+  const head = (<div className="v3-panel-head"><h2>Sales and profit</h2>
+    {P && <span className="v3-muted">{v3Day(P.a)} to {v3Day(P.e)}</span>}
+    <div className="v3-seg v3-home-periods-seg" role="group" aria-label="Period">{V3_PERIOD_TABS.map(t =>
+      <button key={t[0]} type="button" aria-pressed={tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}</button>)}</div></div>);
+  if (lad.err) return <section className="v3-panel v3-home-periods" aria-label="Sales and profit">{head}<V3LoadFailed what="Sales and profit"/></section>;
+  if (!lad.rows) return <section className="v3-panel v3-home-periods" aria-label="Sales and profit" aria-busy="true">{head}<div className="v3-panel-pad"><V3SkeletonRows n={4}/></div></section>;
+  if (!P || !P.now) return <section className="v3-panel v3-home-periods" aria-label="Sales and profit">{head}<p className="v3-panel-note">Not enough days of sales for this period yet.</p></section>;
+  const M = [['Sales', 's', v3Gbp, 1], ['Orders', 'o', fmtCount, 1], ['Ad spend', 'ad', v3Gbp, 0], ['Profit after ads', 'p', v3Gbp, 1]];
+  const cell = (m, w, k) => {
+    const now = P.now[m[1]], v = w ? w[m[1]] : null;
+    if (v == null) return <td className="v3-home-num v3-why-exp" data-k={k}>Not held</td>;
+    const ch = now != null && Math.abs(v) > 0 && !(m[1] === 'p' && P.now.pMixed) ? (now - v) / Math.abs(v) : null;
+    const cls = ch == null || !m[3] || tab === 'week' || Math.abs(ch) < 0.03 ? '' : ch > 0 ? 'v3-up' : 'v3-down';
+    return <td className="v3-home-num" data-k={k}>{m[2](v)}{ch != null && <span className={'v3-home-chg ' + cls}>{fmtPct(ch)}</span>}</td>;
+  };
+  const bw = tab === 'week' && base && base.week && base.week.expected != null && String(base.week.week_to || '').slice(0, 10) === P.e ? base.week : null;
+  return (<section className="v3-panel v3-home-periods" aria-label="Sales and profit">{head}
+    <table className="v3-home-periodtbl">
+      <thead><tr><th>Measure</th><th className="r">This period</th><th className="r">{P.prevK}</th>{P.lyK && <th className="r">{P.lyK}</th>}</tr></thead>
+      <tbody>{M.filter(m => m[1] !== 'p' || P.now.p != null).map(m => (<tr key={m[1]}>
+        <td className="v3-home-act"><span className="v3-home-title-static">{m[0]}</span></td>
+        <td className="v3-home-num" data-k="This period">{P.now[m[1]] == null ? <span className="v3-why-exp">Not held</span> : <b>{m[2](P.now[m[1]])}</b>}</td>
+        {cell(m, P.prev, P.prevK)}{P.lyK && cell(m, P.ly, P.lyK)}</tr>))}</tbody>
+    </table>
+    {bw && <p className="v3-panel-note">{bw.against || 'Typical week'} {v3GbpRound(bw.expected)} in sales{bw.range_lo != null && bw.range_hi != null ? ', normal range ' + v3GbpRound(bw.range_lo) + ' to ' + v3GbpRound(bw.range_hi) : ''}.</p>}
+  </section>);
 }
 function V3HomeGoalRow({ name, pill, pillCls, line, so, exp, atGoal, soFar, title }) {
   const w = v => Math.max(0, Math.min(100, v * 100)) + '%';
@@ -21153,9 +21235,12 @@ function V3TodayLead() {
         are on Weekly review and Profit & sales; the profit table and what moved profit are on Profit & sales; every
         measure and the channel table open from Causes */}
     <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>
+    {/* 7 Dec: each period against the one before and last year, then the actions, then how the numbers connect */}
+    <V3HomePeriods q={q}/>
     <V3HomeActions q={q} board={board}/>
     {/* 11 Nov: the tracking check sits straight under the actions it affects; it had slipped to the foot of the page */}
     <V3FixFirst kick="Fix this as well"/>
+    <V3NumbersConnect/>
     <V3HomeCauses board={board}/>
     <V3BusinessState part="signs"/>
     <V3HomeResults q={q} board={board}/>
