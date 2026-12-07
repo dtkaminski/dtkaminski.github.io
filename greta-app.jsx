@@ -27929,20 +27929,29 @@ function V3BusinessState({ part }) {
   // 3 Nov, interface review: Dan, "keep some kind of dashboard element of the key metrics, so the user can quickly see what is
   // performing and what is not". The week and the four signs sit under the verdict (part="figs"), each with its word; the two
   // pictures follow the moves (part="lead").
-  const hasStats = TW && TW.sales != null && TW.profit_after_ads != null;
+  // 1356: a week or day an ad account has not reported (ads_missing names it) has no ad total and no profit after ads.
+  // The tiles say what is known: the spend that was reported, labelled without the account, and profit before ads,
+  // neither against an earlier period that had the whole spend
+  const adsOut = n => String(n || '').replace(/ Ads\b/g, '');
+  const twPart = !!(TW && TW.ads_missing);
+  const hasStats = TW && TW.sales != null && (TW.profit_after_ads != null || (twPart && TW.profit_before_ads != null));
   if (part === 'figs') {
-    const wkSer = k => wk.map(w => w[k]);
+    const wkSer = k => (k ? wk.map(w => w[k]) : []);
     // 18 Nov: the week and the day count goods only (the weekly ladder); the 30 days' Sales carries delivery too
-    const weekly = hasStats ? [['Product sales', TW.sales, TW.prev_sales, true, 'sales'], ['Ad spend', TW.ads, TW.prev_ads, null, 'ads'], ['Profit after ads', TW.profit_after_ads, TW.prev_profit_after_ads, true, 'v']] : [];
+    const weekly = !hasStats ? [] : twPart
+      ? [['Product sales', TW.sales, TW.prev_sales, true, 'sales'], ['Ad spend without ' + adsOut(TW.ads_missing), TW.ads, null, null, null], ['Profit before ads', TW.profit_before_ads, null, true, null]]
+      : [['Product sales', TW.sales, TW.prev_sales, true, 'sales'], ['Ad spend', TW.ads, TW.prev_ads_missing ? null : TW.prev_ads, null, 'ads'], ['Profit after ads', TW.profit_after_ads, TW.prev_profit_after_ads, true, 'v']];
     // 9 Nov eval: a reason to open Home each morning. The latest closed day, each figure against a typical same weekday.
     // 1316: a day inside a peak reads against the same day last year (fn_brand_yesterday: peak, last_year), as a
     // typical Saturday is no yardstick for Black Friday's second day
     const Y = yq.rows && yq.rows[0], YL = Y && Y.peak && Y.last_year ? Y.last_year : null, YT = YL || (Y && Y.typical);
     const daily = Y && Y.sales != null ? [['Product sales', Y.sales, YT && YT.sales, true, 'sales', fmtMoney],
       ['Orders', Y.orders, YT && YT.orders, true, 'orders', fmtCount],
-      ...(Number(Y.ads) > 0 || (YT && Number(YT.ads) > 0) ? [['Ad spend', Y.ads, YT && YT.ads, null, 'ads', fmtMoney]] : []),
-      ...(Y.profit_after_ads != null ? [['Profit after ads', Y.profit_after_ads, YT && YT.profit_after_ads, true, 'profit_after_ads', fmtMoney]] : [])] : [];
-    const daySer = k => (Y && Array.isArray(Y.series) ? Y.series : []).map(d => d[k]).filter(x => x != null);
+      ...(Y.ads_missing ? [['Ad spend without ' + adsOut(Y.ads_missing), Y.ads, null, null, null, fmtMoney]]
+        : Number(Y.ads) > 0 || (YT && Number(YT.ads) > 0) ? [['Ad spend', Y.ads, YT && YT.ads, null, 'ads', fmtMoney]] : []),
+      ...(Y.profit_after_ads != null ? [['Profit after ads', Y.profit_after_ads, YT && YT.profit_after_ads, true, 'profit_after_ads', fmtMoney]]
+        : Y.ads_missing && Y.profit_before_ads != null ? [['Profit before ads', Y.profit_before_ads, null, true, null, fmtMoney]] : [])] : [];
+    const daySer = k => (k && Y && Array.isArray(Y.series) ? Y.series : []).map(d => d[k]).filter(x => x != null);
     return (<section className="v3-panel v3-home-strip" aria-label="Key figures">
       {daily.length > 0 && <div className="v3-home-group v3-home-day" style={{ '--n': daily.length }}>
         <div className="v3-home-group-h">{Y.is_yesterday ? 'Yesterday' : Y.weekday}<span>{v3Day(Y.day)}{Y.is_yesterday ? '' : ', the latest day with data'}{YL ? ', day ' + fmtCount(Number(Y.peak.day_no)) + ' of ' + v3PlainWords(Y.peak.title) + ', against the same day last year' : YT ? ', against a typical ' + Y.weekday : ''}</span></div>
