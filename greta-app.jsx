@@ -635,6 +635,9 @@ refreshRealBounds();
 // One way to write a day for an owner: "27 Sep", or "27 Sep 2026" when the year matters.
 // "09-27" and "2026-06-29 → 2026-07-05" are database keys, not dates a person reads.
 const V3_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+// The 30-day window's own end, when it stops before yesterday (an ad account or the shop has stopped reporting): "Last 30 days to 28 Nov".
+function v3L30End(){ const to = String(((typeof window !== 'undefined' && window.GRETA_HEADLINE) || {}).window_to || '').slice(0, 10), y = new Date(Date.now() - 864e5).toISOString().slice(0, 10); return to && to < y ? to : null; }
+function v3L30(lower){ const to = v3L30End(); return (lower ? 'last 30 days' : 'Last 30 days') + (to ? ' to ' + v3Day(to) : ''); }
 function v3Day(iso, withYear){
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
   if (!m) return iso || '';
@@ -3872,7 +3875,7 @@ function V3ProfitLead({ view, costsVerified }) {
   const wholePeriod = onFig || len === view.len;
   const dk = onFig ? (v3DeliveryK(v3SumBetween(lad.rows, 'day', 'net_sales')) || 1) : 1;
   const wins = (() => {
-    const w = v3ProfitWindows(lad.rows, view && view.keptShare, onFig ? cmr : view.gm, len, onFig ? null : view.end, dk, onFig ? other : 0);
+    const w = v3ProfitWindows(lad.rows, view && view.keptShare, onFig ? cmr : view.gm, len, onFig ? v3L30End() : view.end, dk, onFig ? other : 0);   // the registered 30 days end on the window's own day
     if (!w) return null;
     const l = w[w.length - 1];
     if (wholePeriod) { if (onFig) { l.sales = sales; l.spend = spend; if (kept != null) l.kept = kept; } else { l.sales = view.rev; l.spend = view.paid; if (view.contrib != null) l.kept = view.contrib; } }
@@ -3929,7 +3932,7 @@ function V3ProfitLead({ view, costsVerified }) {
   const plEstWords = !onFig ? 'Worked out from this period’s sales and spend at your usual margin.' : plEst.length ? 'Estimated: ' + v3AndList(plEst.map(x => x.r.k.toLowerCase())) + (plEst[0].s.needs ? '. ' + plEst[0].s.needs : '') : null;
   const plClass = r => r.kind === 'in' ? 'sales' : r.ads ? 'ads' : r.kind === 'out' ? 'cost' : r.v < 0 ? 'loss' : 'kept';
   const cacF = v3Fig('cac_30d', figQ.rows);
-  const periodWords = onFig ? 'Last 30 days' : view.label;
+  const periodWords = onFig ? v3L30() : view.label;
 
   // What to do, from the last 30 days whatever the date control says: the plan and a typical month are monthly.
   const goBtn = (dest, label, primary, section) => <button type="button" className={'v3-btn v3-btn-sm' + (primary ? ' v3-btn-p' : '')} onClick={() => window.__oiGo && window.__oiGo(dest, section)}>{label}</button>;
@@ -3965,7 +3968,7 @@ function V3ProfitLead({ view, costsVerified }) {
   return (<div className="v3-home v3-profit">
     <section className="v3-panel v3-home-strip v3-profit-strip" aria-label="Key figures">
       {onFig ? <div className="v3-home-group" style={{ '--n': 3 }}>
-        <div className="v3-home-group-h" title={T ? 'A typical month is the middle one of your last ' + fmtCount(d.n) + ' months.' : undefined}>Last 30 days<span>{T ? 'against a typical month' : ''}</span></div>
+        <div className="v3-home-group-h" title={T ? 'A typical month is the middle one of your last ' + fmtCount(d.n) + ' months.' : undefined}>{v3L30()}<span>{T ? 'against a typical month' : ''}</span></div>
         <div className="v3-home-tiles">
           {tile('Sales', sales, T && T.sales, true, pts('sales'))}
           {tile('Ad spend', spend, T && T.spend, null, pts('spend'))}
@@ -3980,7 +3983,7 @@ function V3ProfitLead({ view, costsVerified }) {
           {tile('Sales per £1 of ads', view.mer, view.pMer, true, (wins || []).map(w => w.spend > 0 ? w.sales / w.spend : null), money2)}
         </div></div>}
       {onFig && signs.length > 0 && <div className="v3-home-group" style={{ '--n': signs.length }}>
-        <div className="v3-home-group-h">Last 30 days<span>{v3TrendHead(signs)}</span></div>
+        <div className="v3-home-group-h">{v3L30()}<span>{v3TrendHead(signs)}</span></div>
         <div className="v3-home-tiles">{signs.map(sg => { const t = v3SignTrend(sg);
           return <V3HomeTile key={sg.k} k={sg.which === 'profit' ? 'Profit after running costs' : v3SignShort(sg)} v={sg.v} dir={t && t.dir} cls={t && t.cls} delta={t ? t.delta : ''} weak={sg.tone === 'weak'}
             pts={(sg.series || []).map(p => p.v)} act={sg.act} title={(t && t.title) || sg.k} m={sg.m}/>; })}</div></div>}
@@ -4024,7 +4027,7 @@ function V3ProfitLead({ view, costsVerified }) {
           </tr>))}</tbody></table>
       </section>}
       {mixTot > 0 && <section className="v3-panel v3-profit-mix" aria-label="Sales from new and returning customers">
-        <div className="v3-panel-head"><h2>Customers</h2><span className="v3-muted">Last 30 days</span>
+        <div className="v3-panel-head"><h2>Customers</h2><span className="v3-muted">{v3L30()}</span>
           <button type="button" className="v3-panel-link" onClick={() => window.__oiGo && window.__oiGo('customers')}>View report</button></div>
         <div className="v3-panel-pad"><div className="v3-share" role="img" aria-label="Sales from new and returning customers">
           <i style={{ width: (newNet / mixTot * 100) + '%', background: PAL.nw }}/><i style={{ width: (retNet / mixTot * 100) + '%', background: PAL.ret }}/>
@@ -20920,7 +20923,7 @@ function V3HomeProfit({ L }) {
   const F = id => v3Fig(id, figQ.rows).value;
   const sales = num(L.sales), ads = num(L.ads), pa = num(L.profit_after_ads), ao = num(L.after_overheads);
   const goodsF = F('costs_before_ads_30d'), otherF = F('other_marketing_30d'), ohF = F('overheads_30d');
-  const head = est => (<div className="v3-panel-head"><h2>Profit</h2><span className="v3-muted">Last 30 days</span>
+  const head = est => (<div className="v3-panel-head"><h2>Profit</h2><span className="v3-muted">{v3L30()}</span>
     {est !== false && <V3ProfitConf detail={est}/>}
     <button type="button" className="v3-panel-link" onClick={() => window.__oiGo && window.__oiGo('profit')}>View report</button></div>);
   if (!(sales > 0) || pa == null || ads == null || goodsF == null) return <section className="v3-panel v3-home-profit">{head(false)}<p className="v3-panel-note">Profit shows once sales and costs have come through.</p></section>;
@@ -21277,7 +21280,7 @@ function V3Today(p) {
             window, and how far to lean on it. Every figure here is one the headline already
             renders, so the explanation cannot drift from the number it explains. */}
         <div className="v3-big">
-          <V3Figure label="Profit after ads" window="Last 30 days"
+          <V3Figure label="Profit after ads" window={v3L30()}
                     basis={d.cm_source === 'none' ? 'held' : (d.trust_level || 'probably')}
                     note={v3TrustWhy(d)}
                     inputs={[
@@ -22184,7 +22187,7 @@ function V3Growth() {
     <section className="v3-panel v3-home-strip v3-mk-strip" aria-label="Key figures">
       {!hasStrip && !S0 ? <div className="v3-panel-pad" aria-busy="true"><V3SkeletonRows n={2}/></div> : <>
         {hasStrip && <div className="v3-home-group" style={{ '--n': [c30v != null, !!fop, ltv != null, marg != null].filter(Boolean).length }}>
-          <div className="v3-home-group-h">A new customer<span>Last 30 days</span>{over != null && <b className={'v3-pill ' + (over > 0 ? 'v3-pill-bad' : 'v3-pill-good')}>{over > 0 ? fmtMoney(over, 2) + ' over first order' : 'Under first order'}</b>}</div>
+          <div className="v3-home-group-h">A new customer<span>{v3L30()}</span>{over != null && <b className={'v3-pill ' + (over > 0 ? 'v3-pill-bad' : 'v3-pill-good')}>{over > 0 ? fmtMoney(over, 2) + ' over first order' : 'Under first order'}</b>}</div>
           <div className="v3-home-tiles">
             {c30v != null && (cacSign ? signTile(cacSign, 'Cost to win', fmtMoney(c30v, 2), c30v) : <V3HomeTile k="Cost to win" v={fmtMoney(c30v, 2)} delta="" m={['cac', c30v]}/>)}
             {fop && <V3HomeTile k="First order earns" v={fmtMoney(fop, 2)} delta="after product and delivery costs"/>}
@@ -22198,7 +22201,7 @@ function V3Growth() {
             {A && Number(A.hold_week) > 0 && <V3HomeTile k="On the plan" v={v3GbpRound(A.hold_week)} delta={v3QtrAvg(A).trim() + '; ' + fmtMoney(A.last_7_days) + ' last 7 days'}/>}
           </div></div>}
         {(newSign || nc != null) && <div className="v3-home-group" style={{ '--n': [newSign, nc != null].filter(Boolean).length }}>
-          <div className="v3-home-group-h">First orders<span>Last 30 days</span></div>
+          <div className="v3-home-group-h">First orders<span>{v3L30()}</span></div>
           <div className="v3-home-tiles">
             {/* 11 Nov: the sign's own value is the history's last point, a day behind; Customers shows the current
                 30 days (£177,156 against £179,364 on Halden). Same figure here. */}
@@ -24453,7 +24456,7 @@ function V3Incrementality() {
   // this page and the board cannot disagree. The rule below stays only as the fallback before 0922.
   const vd = useV3Rows('mk-incr-verdict', (sb, b) => sb.from('vw_channel_verdict')
     .select('channel_type,verdict').eq('brand_id', b).limit(20));
-  const chHead = <div className="v3-panel-head"><h2>Channels</h2><span className="v3-muted">Last 30 days</span></div>;
+  const chHead = <div className="v3-panel-head"><h2>Channels</h2><span className="v3-muted">{v3L30()}</span></div>;
   if (inc.err) return <section className="v3-panel">{chHead}<V3LoadFailed what="Channels"/></section>;
   if (!inc.rows || (!sc.rows && !sc.err)) return <section className="v3-panel" aria-busy="true">{chHead}<div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
   const beOf = {}; (sc.rows || []).forEach(x => { if (x.break_even_iroas != null) beOf[x.channel_type] = Number(x.break_even_iroas); });
@@ -24486,7 +24489,7 @@ function V3Incrementality() {
   const anyNext = rows.some(r => r.mg != null), anyTgt = rows.some(r => r.tgt != null && r.call !== 'small');
   const per1 = v => (v == null ? FMT_NONE : fmtMoney(v, 2));
   return (<section className="v3-panel v3-mk-channels" aria-label="Channels">
-    <div className="v3-panel-head"><h2>Channels</h2><span className="v3-muted">Last 30 days</span>
+    <div className="v3-panel-head"><h2>Channels</h2><span className="v3-muted">{v3L30()}</span>
       <V3Conf state={allTested ? 'likely' : 'probably'} detail={allTested ? 'Every channel here has been tested on your own customers.' : 'Where you have not run a test, the share of sales each channel really causes comes from published studies of similar channels. That is why a verdict that holds on only one count goes to a test first.'}/></div>
     <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows">
       <thead><tr><th>Channel</th><th className="r v3-mk-opt">Ad spend</th>
@@ -24630,7 +24633,7 @@ function V3MarketingPage({ start, period, customActive }) {
     <section className="v3-panel v3-home-strip v3-mk-strip" aria-label="Key figures">
       {signsReady ? <>
         <div className="v3-home-group" style={{ '--n': mainSigns.length + 1 }}>
-          <div className="v3-home-group-h">Last 30 days<span>{v3TrendHead([spendSign, cacSign, retSign, ncSeries && { series: ncSeries, fmt: String, saleWeeks: SG.saleWeeks }])}</span></div>
+          <div className="v3-home-group-h">{v3L30()}<span>{v3TrendHead([spendSign, cacSign, retSign, ncSeries && { series: ncSeries, fmt: String, saleWeeks: SG.saleWeeks }])}</span></div>
           <div className="v3-home-tiles">
             {spendSign && signTile(spendSign, 'Ad spend', fmtMoney(paid), paid)}
             <V3HomeTile key="nc" k="New customers" v={nc == null ? FMT_NONE : fmtCount(nc)} m={onFig ? ['new_customers', nc] : null} dir={ncTrend && ncTrend.dir} cls={ncTrend && ncTrend.cls} delta={ncTrend ? ncTrend.delta : ''} pts={(ncSeries || []).map(p => p.v)}/>
@@ -26499,7 +26502,7 @@ function V3Review() {
           {orders > 0 && tile('Orders', orders, T.orders, true, 'orders', count)}
         </div></div>
       {signs.length > 0 && <div className="v3-home-group" style={{ '--n': signs.length }}>
-        <div className="v3-home-group-h">Last 30 days<span>{v3TrendHead(signs)}</span></div>
+        <div className="v3-home-group-h">{v3L30()}<span>{v3TrendHead(signs)}</span></div>
         <div className="v3-home-tiles">{signs.map(signTile)}</div></div>}
       {drv === 'week' && weekM && <div className="v3-home-drv"><V3DriverPanel key="week" fixed={weekM}/></div>}
       {openSign && <div className="v3-home-drv"><V3DriverPanel key={drv} which={drv} points={openSign.points || SG.HP} ctx={openSign.ctx} line={openSign.dline}/></div>}
@@ -27973,7 +27976,7 @@ function V3BusinessState({ part }) {
             delta={t.delta} title={t.title} pts={wkSer(key)}/>;
         })}</div></div>}
       {signs.length > 0 && <div className="v3-home-group" style={{ '--n': Math.min(signs.length, 4) }}>
-        <div className="v3-home-group-h">Last 30 days{(() => { const to = String((window.GRETA_HEADLINE || {}).window_to || '').slice(0, 10), y = new Date(Date.now() - 864e5).toISOString().slice(0, 10); return to && to < y ? <span>to {v3Day(to)}</span> : null; })()}</div>
+        <div className="v3-home-group-h">Last 30 days{v3L30End() ? <span>to {v3Day(v3L30End())}</span> : null}</div>
         <div className="v3-home-tiles">{signs.slice(0, 4).map(sg => { const t = v3SignTrend(sg);
           return <V3HomeTile key={sg.k} k={v3SignShort(sg)} v={sg.v} dir={t && t.dir} cls={t && t.cls} delta={t ? t.delta : ''} weak={sg.tone === 'weak'}
             pts={(sg.series || []).map(p => p.v)} act={sg.act} title={(t && t.title) || sg.k} m={sg.m}/>; })}</div></div>}
@@ -28656,7 +28659,7 @@ function V3BoardDrivers() {
   const open = drv ? items.find(x => x.sg.which === drv) : null;
   const pill = { weak: 'v3-pill-bad', ok: 'v3-pill-warn' };
   return (<section className="v3-panel">
-    <div className="v3-panel-head"><h2>Figures these actions move</h2><span className="v3-muted">Last 30 days</span></div>
+    <div className="v3-panel-head"><h2>Figures these actions move</h2><span className="v3-muted">{v3L30()}</span></div>
     <table className="v3-home-pl v3-acts-figs">
       <thead><tr><th>Figure</th><th className="r">Value</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>{items.map(({ sg, rows }) => (<tr key={sg.which}>
@@ -28687,7 +28690,7 @@ function V3DriverStrip({ keys, title, opts }) {
   if (!picked.length) return null;
   const open = drv ? picked.find(sg => sg.which === drv) : null;
   return (<section className="v3-sec v3-strip">
-    <h2 className="v3-sec-title">{title || 'What is moving it'} <span className="v3-muted">last 30 days</span></h2>
+    <h2 className="v3-sec-title">{title || 'What is moving it'} <span className="v3-muted">{v3L30(true)}</span></h2>
     <div className="v3-signs">{picked.map(sg => <V3Sign key={sg.k} {...sg}/>)}</div>
     {open && <V3DriverPanel key={drv} which={drv} points={open.points || SG.HP} ctx={open.ctx} line={open.dline}/>}
   </section>);
@@ -29676,7 +29679,7 @@ function V3Incremental() {
 function V3IncrementalPanel() {
   const q = useV3Rows('incremental-read', V3_INCR_Q);
   const D = q.rows && q.rows[0];
-  const head = (<div className="v3-panel-head"><h2>True return by channel</h2><span className="v3-muted">Last 30 days</span></div>);
+  const head = (<div className="v3-panel-head"><h2>True return by channel</h2><span className="v3-muted">{v3L30()}</span></div>);
   if (q.err) return (<section className="v3-panel" id="v3-incremental" aria-label="True return by channel">{head}<V3LoadFailed what="True return"/></section>);
   if (!D || D.state !== 'ok') return null;
   return (<section className="v3-panel" id="v3-incremental" aria-label="True return by channel">{head}<div className="v3-panel-pad"><V3Incremental/></div></section>);
