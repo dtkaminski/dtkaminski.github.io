@@ -14240,6 +14240,8 @@ function GP_PlanBreakdown({ d }) {
           <tr><th scope="row">Returning customers</th><td>{GP_gbp(b.returning_sales)}</td><td>{GP_gbp(b.returning_profit)}</td><td>—</td><td>{GP_gbp(b.returning_profit)}</td></tr>
           <tr><th scope="row">New customers</th><td>{GP_gbp(b.new_sales)}</td><td>{GP_gbp(b.new_profit_before_ads)}</td><td>−{GP_gbp(b.ads)}</td>
             <td className={newPays ? 'gp-pos' : 'gp-neg'}>{GP_gbp(b.new_profit_after_ads)}</td></tr>
+          {/* 1370: the plan takes other marketing costs off profit after ads; its own row, so the last column adds up */}
+          {Number(b.other_marketing) >= 1 && (<tr><th scope="row">Other marketing</th><td>—</td><td>—</td><td>—</td><td>−{GP_gbp(b.other_marketing)}</td></tr>)}
           <tr className="gp-plan-total"><th scope="row">The quarter</th><td>{GP_gbp(d.revenue_target)}</td><td>{GP_gbp(d.product_cm_target)}</td><td>−{GP_gbp(d.spend_cap)}</td><td>{GP_gbp(d.cam_target)}</td></tr>
         </tbody>
       </table>
@@ -14314,7 +14316,7 @@ function GP_PlanBreakdown({ d }) {
     </button>
     {open && (<div className="gp-plan-how">
       <p className="gp-plan-say">{basisLine}</p>
-      <p className="gp-plan-say">Every pound of sales keeps {fmtPctN(d.cm_ratio_used)} after product and order costs, that is profit before ads. Profit after ads is that, less the ad budget. New customers are counted at a new customer’s order value ({fmtMoney(b.new_aov, 2)}), not the average across all orders.</p>
+      <p className="gp-plan-say">Every pound of sales keeps {fmtPctN(d.cm_ratio_used)} after product and order costs, that is profit before ads. Profit after ads is that, less the ad budget{Number(b.other_marketing) >= 1 ? ' and your other marketing costs (creator commission, creator and agency fees, seeding)' : ''}. New customers are counted at a new customer’s order value ({fmtMoney(b.new_aov, 2)}), not the average across all orders.</p>
     </div>)}
   </div>);
 }
