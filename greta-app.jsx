@@ -21258,27 +21258,729 @@ function V3HomeUpdated() {
   if (!t || !isFinite(t.getTime())) return null;
   return <span className="v3-muted v3-home-updated" title="The figures are worked out again every hour. Shopify orders arrive every 30 minutes and ad spend every 2 hours.">Updated {t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>;
 }
+// ── Home, guided journey (8 Dec): one date bar, then What, So what, Now what ───────────────────────────────────
+// Build brief docs/home-2026-12-08 (backend repo). The date bar replaces V3Period on the four period pages and the
+// tabs on Home's period table. Its state (period, custom range, comparison) is held by App, carried across pages and
+// kept per brand in localStorage. Home reads presets from cache_home_periods and any other window from
+// fn_home_window (1372); until 1372 is applied a preset shows today's cache and a custom range says it could not load.
+const V3_HOME_PRESETS = ['lastweek', '30d', '90d', 'mtd', 'qtd', 'ytd', '12m'];
+const V3_PRESET_LABEL = { lastweek: 'Last full week' };
+const V3_CMP_NAME = { plan: 'Plan', forecast: 'Forecast', typical: 'Typical', prev: 'Previous period', ly: 'Last year, same dates', lyw: 'Last year, same weekdays' };
+const V3_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const v3Utc = iso => new Date(iso + 'T00:00:00Z');
+const v3DaysBetween = (a, e) => Math.round((v3Utc(e) - v3Utc(a)) / 864e5) + 1;
+const v3YearShift = (iso, n) => { const d = v3Utc(iso); d.setUTCFullYear(d.getUTCFullYear() + n); return d.toISOString().slice(0, 10); };
+// "1 to 7 Dec 2025", "28 Nov to 4 Dec 2026", "8 Dec 2025 to 7 Dec 2026"
+function v3DateSpan(a, e) {
+  if (!a || !e) return '';
+  const ya = a.slice(0, 4), ye = e.slice(0, 4), ma = a.slice(0, 7), me = e.slice(0, 7);
+  if (a === e) return v3Day(a, true);
+  if (ma === me) return (+a.slice(8, 10)) + ' to ' + v3Day(e, true);
+  return v3Day(a, ya !== ye) + ' to ' + v3Day(e, true);
+}
+const v3DowDay = iso => V3_DOW[v3Utc(iso).getUTCDay()] + ' ' + v3Day(iso);
+// A preset's dates, counted back from the last complete day (y), not from today.
+function v3PresetDates(key, y, weekTo, first) {
+  if (!y) return null;
+  const d = v3Utc(y), iso = x => x.toISOString().slice(0, 10), back = n => v3IsoAdd(y, -(n - 1));
+  switch (key) {
+    case '7d': return { a: back(7), e: y };
+    case '30d': return { a: back(30), e: y };
+    case '90d': return { a: back(90), e: y };
+    case '12m': return { a: back(365), e: y };
+    case 'lastweek': { let e = weekTo && weekTo <= y ? weekTo : y; if (!(weekTo && weekTo <= y)) while (v3Utc(e).getUTCDay() !== 0) e = v3IsoAdd(e, -1); return { a: v3IsoAdd(e, -6), e }; }
+    case 'wtd': { let a = y; while (v3Utc(a).getUTCDay() !== 1) a = v3IsoAdd(a, -1); return { a, e: y }; }
+    case 'mtd': return { a: y.slice(0, 8) + '01', e: y };
+    case 'lastmonth': { const e = v3IsoAdd(y.slice(0, 8) + '01', -1); return { a: e.slice(0, 8) + '01', e }; }
+    case 'qtd': return { a: iso(new Date(Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / 3) * 3, 1))), e: y };
+    case 'ytd': return { a: y.slice(0, 4) + '-01-01', e: y };
+    case 'all': { const a0 = first || back(731); return { a: a0 < back(731) ? back(731) : a0, e: y }; }
+    default: return { a: back(30), e: y };
+  }
+}
+const v3PresetName = k => V3_PRESET_LABEL[k] || (PERIODS.find(p => p.key === k) || {}).label || 'Custom range';
+
+// The date choice, shared by the bar and every panel that follows it.
+const V3_DATES = { v: { period: '30d', rangeStart: '', rangeEnd: '', cmp: 'prev' }, subs: new Set(), set: null };
+function useV3Dates() {
+  const [, bump] = React.useState(0);
+  React.useEffect(() => { const f = () => bump(n => n + 1); V3_DATES.subs.add(f); return () => { V3_DATES.subs.delete(f); }; }, []);
+  return V3_DATES.v;
+}
+const v3DatesKey = () => { const b = window.FRKL_LIVE && window.FRKL_LIVE.brandId; return b ? 'v3-dates:' + b : null; };
+// App calls this each render with its own state, so the store and the pages never disagree.
+function v3DatesPublish(v, set) {
+  const o = V3_DATES.v; V3_DATES.set = set;
+  if (o.period === v.period && o.rangeStart === v.rangeStart && o.rangeEnd === v.rangeEnd && o.cmp === v.cmp) return;
+  V3_DATES.v = v;
+  setTimeout(() => V3_DATES.subs.forEach(f => f()), 0);
+  try { const k = v3DatesKey(); if (k && V3_DATES.loaded) localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
+}
+// Once the brand is known, the last choice made for it comes back.
+function useV3DatesRestore(apply) {
+  React.useEffect(() => {
+    let iv = null;
+    const go = () => { const k = v3DatesKey(); if (!k) return false;
+      try { const s = JSON.parse(localStorage.getItem(k) || 'null');
+        if (s && typeof s === 'object' && (s.period === 'custom' ? /^\d{4}-\d\d-\d\d$/.test(s.rangeStart || '') && /^\d{4}-\d\d-\d\d$/.test(s.rangeEnd || '') : PERIODS.some(p => p.key === s.period)))
+          apply({ period: s.period === 'custom' ? '30d' : s.period, rangeStart: s.period === 'custom' ? s.rangeStart : '', rangeEnd: s.period === 'custom' ? s.rangeEnd : '', cmp: V3_CMP_NAME[s.cmp] ? s.cmp : 'prev' });
+      } catch (e) {}
+      V3_DATES.loaded = true; return true; };
+    if (!go()) { iv = setInterval(() => { if (go()) { clearInterval(iv); iv = null; } }, 500); setTimeout(() => iv && clearInterval(iv), 30000); }
+    return () => { if (iv) clearInterval(iv); };
+  }, []);
+}
+
+// One window's figures, whatever the source: s sales, ov order value, o orders, nc new customers, ad spend, p profit.
+function v3HomeWin(w) {
+  if (!w) return null;
+  const n = k => (w[k] == null ? null : Number(w[k]));
+  if (w.held === false) return { a: w.d0, e: w.d1, held: false, reason: w.reason || null };
+  const pr = w.profit !== undefined ? n('profit') : n('cam');
+  return { a: w.d0, e: w.d1, held: true, s: n('sales'), ov: w.order_value !== undefined ? n('order_value') : null, o: n('orders'),
+    nc: w.new_customers !== undefined ? n('new_customers') : null, ad: n('spend'), p: pr,
+    days: w.days != null ? Number(w.days) : null, daysHeld: w.days_held != null ? Number(w.days_held) : null };
+}
+const V3_HOME_WINDOW_Q = (a, e) => (sb, b) => sb.rpc('fn_home_window', { p_brand: b, p_d0: a, p_d1: e })
+  .then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
+const V3_HOME_PLAN_Q = (a, e) => (sb, b) => sb.rpc('fn_home_plan_window', { p_brand: b, p_d0: a, p_d1: e })
+  .then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
+const V3_HOME_CACHE_Q = (sb, b) => sb.from('cache_home_periods').select('through,windows,generated_at').eq('brand_id', b).limit(1);
+const V3_NO_ROWS_Q = () => Promise.resolve({ data: [], error: null });
+// Everything the bar and the What panels need for the chosen dates.
+function useV3HomeDates() {
+  const D = useV3Dates();
+  const hp = useV3Rows('home-cache', V3_HOME_CACHE_Q);
+  const st = useV3Rows('brand-state', V3_STATE_Q);
+  const row = hp.rows && hp.rows[0] ? hp.rows[0] : null;
+  const today = new Date().toISOString().slice(0, 10);
+  const y = row && row.through ? String(row.through).slice(0, 10) : (hp.rows ? null : null);
+  const base = st.rows && st.rows[0] && st.rows[0].baseline;
+  const weekTo = base && base.week && base.week.week_to ? String(base.week.week_to).slice(0, 10) : null;
+  const wins = row && Array.isArray(row.windows) ? row.windows : [];
+  const newRow = wins.some(w => w.order_value !== undefined || w.held !== undefined);   // written by 1372
+  const first = (wins.find(w => w.first_day) || {}).first_day || null;
+  const custom = !!(D.rangeStart && D.rangeEnd && D.rangeStart <= D.rangeEnd);
+  const yy = y || v3IsoAdd(today, -1);
+  let R = custom ? { a: D.rangeStart, e: D.rangeEnd > yy ? yy : D.rangeEnd } : v3PresetDates(D.period, yy, weekTo, first);
+  if (R.a > R.e) R = { a: R.e, e: R.e };
+  if (v3DaysBetween(R.a, R.e) > 731) R = { a: v3IsoAdd(R.e, -730), e: R.e };
+  const n = v3DaysBetween(R.a, R.e);
+  const want = { now: [R.a, R.e], prev: [v3IsoAdd(R.a, -n), v3IsoAdd(R.a, -1)], ly: [v3YearShift(R.a, -1), v3YearShift(R.e, -1)], lyw: [v3IsoAdd(R.a, -364), v3IsoAdd(R.e, -364)] };
+  const by = {}; wins.forEach(w => { by[w.d0 + '|' + w.d1] = w; });
+  const fromCache = {}; Object.keys(want).forEach(k => { const w = by[want[k].join('|')]; fromCache[k] = w ? v3HomeWin(w) : null; });
+  // the read for any window: asked when Home's row was written by 1372 (so the function exists), or for dates the row does not hold
+  const ask = !!y && (newRow || !fromCache.now);
+  const wq = useV3Rows(ask ? 'home-window:' + R.a + ':' + R.e : 'home-window-off', ask ? V3_HOME_WINDOW_Q(R.a, R.e) : V3_NO_ROWS_Q);
+  const W = ask && wq.rows && wq.rows[0] ? wq.rows[0] : null;
+  const out = { D, custom, a: R.a, e: R.e, n, y, first: (W && W.first_day) || first, generatedAt: row && row.generated_at, weekTo, base,
+    loading: !hp.rows && !hp.err, cacheErr: hp.err, want, series: W && W.series ? W.series : null, newRow,
+    err: ask && wq.err && !fromCache.now ? wq.err : null, retry: wq.retry, busy: ask && !wq.rows && !wq.err };
+  ['now', 'prev', 'ly', 'lyw'].forEach(k => { out[k] = W && W[k] ? v3HomeWin(W[k]) : fromCache[k]; });
+  // a row written before 1372 does not know the shop's first day: a year-ago window with no orders is not held, not zero
+  if (!newRow && !W) ['ly', 'lyw'].forEach(k => { if (out[k] && out[k].held && !(out[k].o > 0)) out[k] = { a: out[k].a, e: out[k].e, held: false, reason: 'No sales held a year ago' }; });
+  out.empty = !!hp.rows && !y;   // no row at all: no sales yet
+  out.label = custom ? 'Custom range' : v3PresetName(D.period);
+  out.isWeek = !custom && D.period === 'lastweek';
+  return out;
+}
+// What each comparison holds for these dates: ok, its dates, the reason when it is not held, and what is missing.
+function v3HomeCmpOptions(H, planRow, planState) {
+  const noLy = H.first ? 'No sales a year ago: the shop’s first day is ' + v3Day(H.first, true) : 'Not held for these dates';
+  const hist = (k, why) => { const w = H[k], d = H.want[k];
+    if (w && w.held) return { ok: true, dates: v3DateSpan(w.a, w.e), miss: w.p == null ? 'No profit after ads for these dates' : '' };
+    if (w && w.held === false) return { ok: false, dates: v3DateSpan(d[0], d[1]), why: w.reason || why };
+    if (H.first && d[1] < H.first) return { ok: false, dates: v3DateSpan(d[0], d[1]), why };
+    return { ok: false, dates: v3DateSpan(d[0], d[1]), why: H.busy || H.loading ? 'Loading' : H.err ? 'Couldn’t load these dates' : 'Not held for these dates' }; };
+  const P = planRow || {}, tgt = (k, name) => { const p = P[k];
+    if (p && p.held) return { ok: true, dates: v3DateSpan(H.a, H.e), miss: Array.isArray(p.missing) && p.missing.length ? 'No ' + p.missing.join(', ').replace(/_/g, ' ') + ' in the ' + name : '' };
+    if (p && p.held === false) return { ok: false, dates: '', why: p.reason || 'Not held for these dates' };
+    return { ok: false, dates: '', why: planState === 'loading' ? 'Loading' : k === 'plan' ? 'No plan by day for these dates yet' : 'No stored forecast for these dates' }; };
+  const bw = H.base && H.base.week;
+  const typ = H.isWeek && bw && bw.expected != null && String(bw.week_to || '').slice(0, 10) === H.e
+    ? { ok: true, dates: bw.against || 'Typical week', miss: 'Sales only' }
+    : { ok: false, dates: '', why: H.isWeek ? 'Not enough weeks to set a typical week yet' : 'Held for the last full week only' };
+  return { plan: tgt('plan', 'plan'), forecast: tgt('forecast', 'forecast'), typical: typ,
+    prev: hist('prev', H.first ? 'No sales in the period before: the shop’s first day is ' + v3Day(H.first, true) : 'Not held for these dates'), ly: hist('ly', noLy), lyw: hist('lyw', noLy) };
+}
+// The comparison in use: the one asked for when it is held, else same weekdays for a week, else same dates, else the period before.
+function v3HomeBasis(H, opts) {
+  const asked = H.D.cmp;
+  if (opts[asked] && opts[asked].ok) return { asked, basis: asked, note: '' };
+  const order = (H.isWeek ? ['lyw', 'ly', 'prev'] : ['ly', 'lyw', 'prev']).filter(k => k !== asked);
+  const basis = order.find(k => opts[k] && opts[k].ok) || null;
+  if (!basis) return { asked, basis: null, note: '' };
+  if (!opts[asked] || opts[asked].why === 'Loading') return { asked, basis, note: '' };
+  const same = basis === 'ly' && H.prev && H.ly && H.prev.a === H.ly.a && H.prev.e === H.ly.e;
+  const long = same ? 'the ' + (H.D.period === '12m' && !H.custom ? '12 months' : 'period') + ' before, ' + opts[basis].dates
+    : (basis === 'prev' ? 'the period before, ' : basis === 'ly' ? 'the same dates last year, ' : 'the same weekdays last year, ') + opts[basis].dates;
+  const why = String(opts[asked].why || 'Not held for these dates').replace(/\.$/, '');
+  return { asked, basis, note: V3_CMP_NAME[asked] + ': ' + why.charAt(0).toLowerCase() + why.slice(1) + ', so this shows ' + long + '.' };
+}
+function useV3HomePlan(H, on) {
+  const key = on && H.y ? 'home-plan:' + H.a + ':' + H.e : 'home-plan-off';
+  const q = useV3Rows(key, on && H.y ? V3_HOME_PLAN_Q(H.a, H.e) : V3_NO_ROWS_Q);
+  return { row: on && q.rows && q.rows[0] ? q.rows[0] : null, state: !on ? 'off' : q.err ? 'none' : q.rows ? 'ok' : 'loading' };
+}
+
+// ── The date bar ────────────────────────────────────────────────────────────────────────────────────────────
+// Two triggers, each a button showing a name and its dates. Period opens presets beside a one-month calendar;
+// Compared with opens Targets and Earlier periods. mode "page" (the four period pages) shows Period only, with
+// every preset those pages had.
+function V3DateBar({ mode }) {
+  const home = mode === 'home';
+  const H = useV3HomeDates();
+  const D = H.D;
+  const [pop, setPop] = React.useState('');   // '', 'period', 'cmp'
+  const [draft, setDraft] = React.useState({ a: null, e: null });
+  const [calM, setCalM] = React.useState(null);   // 'YYYY-MM'
+  const [cmpSeen, setCmpSeen] = React.useState(false);
+  const pRef = React.useRef(null), cRef = React.useRef(null), popRef = React.useRef(null);
+  const plan = useV3HomePlan(H, home && (cmpSeen || D.cmp === 'plan' || D.cmp === 'forecast'));
+  const opts = home ? v3HomeCmpOptions(H, plan.row, plan.state) : null;
+  const B = home ? v3HomeBasis(H, opts) : null;
+  const set = patch => { if (V3_DATES.set) V3_DATES.set(patch); };
+  const close = (focus) => { setPop(''); const r = focus === 'cmp' ? cRef : pRef; if (focus !== false && r.current) r.current.focus(); };
+  React.useEffect(() => { if (!pop) return;
+    const on = e => { if (e.key === 'Escape') { e.stopPropagation(); close(pop === 'cmp' ? 'cmp' : 'period'); } };
+    document.addEventListener('keydown', on, true);
+    const f = popRef.current && (popRef.current.querySelector('[aria-checked="true"]') || popRef.current.querySelector('button:not(:disabled)')); if (f) f.focus();
+    return () => document.removeEventListener('keydown', on, true); }, [pop]);
+  const y = H.y || v3IsoAdd(new Date().toISOString().slice(0, 10), -1);
+  const keys = home ? V3_HOME_PRESETS : PERIODS.map(p => p.key);
+  const dates = k => home ? v3PresetDates(k, y, H.weekTo, H.first) : (() => { const r = periodRange(k); return { a: r.start, e: r.end }; })();
+  const cur = home ? { a: H.a, e: H.e } : (H.custom ? { a: D.rangeStart, e: D.rangeEnd } : dates(D.period));
+  const noSales = home && H.empty;
+  const openPeriod = () => { if (pop === 'period') return close('period');
+    setDraft({ a: cur.a, e: cur.e }); setCalM(cur.e.slice(0, 7)); setPop('period'); };
+  const pick = k => { set({ period: k, rangeStart: '', rangeEnd: '' }); close('period'); };
+  const applyDraft = () => { if (!draft.a || !draft.e) return;
+    const hit = keys.find(k => { const d = dates(k); return d && d.a === draft.a && d.e === draft.e; });
+    if (hit) set({ period: hit, rangeStart: '', rangeEnd: '' }); else set({ rangeStart: draft.a, rangeEnd: draft.e });
+    close('period'); };
+  // one month of days; a first click starts a range, the second ends it
+  const cal = (() => { if (!calM) return null;
+    const m0 = calM + '-01', dim = new Date(Date.UTC(+calM.slice(0, 4), +calM.slice(5, 7), 0)).getUTCDate();
+    const lead = (v3Utc(m0).getUTCDay() + 6) % 7, cells = [];
+    for (let i = 0; i < lead; i++) cells.push(null);
+    for (let d = 1; d <= dim; d++) cells.push(calM + '-' + String(d).padStart(2, '0'));
+    const minM = v3IsoAdd(y, -730).slice(0, 7), maxM = y.slice(0, 7);
+    const shift = n => { const d = new Date(Date.UTC(+calM.slice(0, 4), +calM.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+    return { cells, title: V3_MON[+calM.slice(5, 7) - 1] + ' ' + calM.slice(0, 4), prev: calM > minM ? shift(-1) : null, next: calM < maxM ? shift(1) : null, min: (home && H.first) || v3IsoAdd(y, -730) }; })();
+  const dayClick = iso => setDraft(d => (!d.a || d.e) ? { a: iso, e: null } : iso < d.a ? { a: iso, e: d.a } : { a: d.a, e: iso });
+  const monName = m => V3_MON[+m.slice(5, 7) - 1];
+  const cmpGroups = home ? [['Targets', ['plan', 'forecast', 'typical']], ['Earlier periods', ['prev', 'ly', 'lyw']]] : [];
+  return (<div className="v3-db-wrap">
+    {pop && <div className="v3-db-scrim" onClick={() => close(false)}/>}
+    <section aria-label="Dates" className="v3-db">
+      <div className="v3-db-field">
+        <span className="v3-db-lab" id="v3-db-pl">Period</span>
+        <button type="button" ref={pRef} className="v3-db-trig" aria-haspopup="dialog" aria-expanded={pop === 'period'} aria-labelledby="v3-db-pl v3-db-pv" disabled={noSales} onClick={openPeriod}>
+          <span id="v3-db-pv">{noSales ? 'No sales yet' : H.custom ? 'Custom range' : v3PresetName(D.period)}</span><span className="d">{noSales ? '' : v3DateSpan(cur.a, cur.e)}</span></button>
+        {pop === 'period' && cal && <div className="v3-db-pop" role="dialog" aria-label="Period" ref={popRef}>
+          <div className="v3-db-list" role="radiogroup" aria-label="Preset periods">
+            {keys.map(k => { const d = dates(k); return (<button key={k} type="button" className="v3-db-opt" role="radio" aria-checked={!H.custom && D.period === k} onClick={() => pick(k)}>
+              <span>{v3PresetName(k)}</span><span className="d">{d ? v3DateSpan(d.a, d.e) : ''}</span></button>); })}
+            <button type="button" className="v3-db-opt" role="radio" aria-checked={H.custom} onClick={() => { const b = popRef.current && popRef.current.querySelector('.v3-db-day:not(:disabled)'); if (b) b.focus(); }}>
+              <span>Custom range</span><span className="d">{H.custom ? v3DateSpan(cur.a, cur.e) : 'Pick two days'}</span></button>
+          </div>
+          <div className="v3-db-cal">
+            <div className="v3-db-chead">
+              <button type="button" className="v3-btn v3-btn-q v3-db-prev" aria-label={cal.prev ? 'Previous month, ' + monName(cal.prev) : 'Previous month'} disabled={!cal.prev} onClick={() => setCalM(cal.prev)}>{cal.prev ? monName(cal.prev) : ''}</button>
+              <span aria-live="polite">{cal.title}</span>
+              <button type="button" className="v3-btn v3-btn-q v3-db-next" aria-label={cal.next ? 'Next month, ' + monName(cal.next) : 'Next month'} disabled={!cal.next} onClick={() => setCalM(cal.next)}>{cal.next ? monName(cal.next) : ''}</button>
+            </div>
+            <div className="v3-db-grid" role="group" aria-label={cal.title}>
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(h => <span key={h} className="wd">{h}</span>)}
+              {cal.cells.map((iso, i) => { if (!iso) return <span key={'b' + i}/>;
+                const off = iso > y || iso < cal.min, end = iso === draft.a || iso === draft.e, mid = draft.a && draft.e && iso > draft.a && iso < draft.e;
+                return (<button key={iso} type="button" className="v3-db-day" data-k={end ? 'end' : mid ? 'mid' : ''} disabled={off} aria-pressed={end || !!mid}
+                  aria-label={v3DowDay(iso) + ' ' + iso.slice(0, 4) + (iso > y ? ', not held yet' : '')} onClick={() => dayClick(iso)}>{+iso.slice(8, 10)}</button>); })}
+            </div>
+            <div className="v3-db-foot">
+              <div className="v3-db-stat"><span className="v3-db-lab">Start</span><span className="fig">{draft.a ? v3Day(draft.a, true) : FMT_NONE}</span></div>
+              <div className="v3-db-stat"><span className="v3-db-lab">End</span><span className="fig">{draft.e ? v3Day(draft.e, true) : FMT_NONE}</span></div>
+              <div className="v3-db-stat"><span className="v3-db-lab">Days</span><span className="fig">{draft.a && draft.e ? v3DaysBetween(draft.a, draft.e) : FMT_NONE}</span></div>
+              <div className="v3-db-btns"><button type="button" className="v3-btn v3-btn-q" onClick={() => close('period')}>Cancel</button>
+                <button type="button" className="v3-btn v3-db-apply" disabled={!draft.a || !draft.e} onClick={applyDraft}>Use these dates</button></div>
+            </div>
+            <p className="v3-db-note">Figures are held to {v3DowDay(y)}.{draft.a && !draft.e ? ' Pick the last day.' : ''}</p>
+          </div>
+        </div>}
+      </div>
+      {home && <div className="v3-db-field">
+        <span className="v3-db-lab" id="v3-db-cl">Compared with</span>
+        <button type="button" ref={cRef} className="v3-db-trig" aria-haspopup="dialog" aria-expanded={pop === 'cmp'} aria-labelledby="v3-db-cl v3-db-cv" disabled={noSales}
+          onClick={() => { if (pop === 'cmp') return close('cmp'); setCmpSeen(true); setPop('cmp'); }}>
+          <span id="v3-db-cv">{noSales ? 'No sales yet' : B.basis ? V3_CMP_NAME[B.basis] : 'Nothing held'}</span><span className="d">{!noSales && B.basis ? opts[B.basis].dates : ''}</span></button>
+        {pop === 'cmp' && <div className="v3-db-pop v3-db-pop-cmp" role="dialog" aria-label="Compared with" ref={popRef}>
+          <div className="v3-db-list" role="radiogroup" aria-label="Compared with">
+            {cmpGroups.map(g => (<React.Fragment key={g[0]}><span className="v3-db-group">{g[0]}</span>
+              {g[1].map(k => { const o = opts[k]; return (<button key={k} type="button" className="v3-db-opt" role="radio" aria-checked={D.cmp === k && o.ok} aria-disabled={!o.ok}
+                onClick={() => { if (!o.ok) return; set({ cmp: k }); close('cmp'); }}>
+                <span>{V3_CMP_NAME[k]}</span><span className="d">{o.dates}</span>{(o.why || o.miss) && <span className="why">{o.why || o.miss}</span>}</button>); })}</React.Fragment>))}
+          </div>
+        </div>}
+      </div>}
+    </section>
+  </div>);
+}
+
+// ── What: six figures, every comparison, the chart, the totals ──────────────────────────────────────────────
+const V3_HOME_FIGS = [
+  { k: 's', label: 'Sales', noun: 'sales', f: v => v3Gbp(v), up: true, money: true },
+  { k: 'o', label: 'Orders', noun: 'orders', f: v => fmtCount(v), up: true },
+  { k: 'nc', label: 'New customers', noun: 'new customers', f: v => fmtCount(v), up: true },
+  { k: 'aov', label: 'Average order', noun: 'average order', f: v => fmtMoney(v, 2), up: true },
+  { k: 'ad', label: 'Ad spend', noun: 'ad spend', f: v => v3Gbp(v), up: null, money: true },
+  { k: 'p', label: 'Profit after ads', noun: 'profit', f: v => v3Gbp(v), up: true, money: true },
+];
+const v3HomeVal = (w, k) => !w ? null : k === 'aov' ? (w.ov != null && w.o > 0 ? w.ov / w.o : w.aov != null ? w.aov : null) : w[k];
+const v3PctSigned = r => { const p = Math.round(r * 100); return (p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p) + '%'; };
+// The comparison's figures for the strip: an earlier window, the plan or forecast, or the typical week (sales only).
+function v3HomeCmpWin(H, basis, planRow) {
+  if (!basis) return null;
+  if (basis === 'plan' || basis === 'forecast') { const p = planRow && planRow[basis]; if (!p || !p.held) return null;
+    const n = k => (p[k] == null ? null : Number(p[k]));
+    return { s: n('sales'), o: n('orders'), nc: n('new_customers'), ad: n('spend'), p: n('profit'), aov: p.orders > 0 && p.order_value != null ? Number(p.order_value) / Number(p.orders) : null, target: true }; }
+  if (basis === 'typical') { const bw = H.base.week; return { s: Number(bw.expected), lo: bw.range_lo != null ? Number(bw.range_lo) : null, hi: bw.range_hi != null ? Number(bw.range_hi) : null, typical: true }; }
+  return H[basis] && H[basis].held ? H[basis] : null;
+}
+function v3HomeFigCell(d, N, C, basis, noColour) {
+  const now = v3HomeVal(N, d.k);
+  if (now == null) return { label: d.label, none: true, against: N && N.held === false ? '' : 'Not held for these dates' };
+  const target = basis === 'plan' || basis === 'forecast';
+  const out = { label: d.label, value: d.f(now), against: 'No ' + (basis === 'typical' ? 'typical' : target ? basis : d.noun) + ' figure', change: '', pill: '', kind: 'none' };
+  const c = C ? v3HomeVal(C, d.k) : null;
+  if (c == null) return out;
+  out.against = 'against ' + d.f(c);
+  if (!(Math.abs(c) > 0)) return out;
+  const r = (now - c) / Math.abs(c);
+  out.change = d.money ? (now - c >= 0 ? '+' : '−') + v3Gbp(Math.abs(now - c)) + '  ' + v3PctSigned(r) : v3PctSigned(r);
+  if (C.typical && d.k === 's' && C.lo != null && C.hi != null) { const top = Math.max(C.hi, now) * 1.1;
+    out.range = { lo: C.lo / top * 100, w: (C.hi - C.lo) / top * 100, dot: now / top * 100 };
+    out.pill = now > C.hi ? 'Above usual range' : now < C.lo ? 'Below usual range' : 'Within usual range'; out.kind = now > C.hi ? 'good' : now < C.lo ? 'bad' : 'neutral'; return out; }
+  if (noColour) return out;
+  if (Math.abs(r) <= 0.10) { out.pill = target ? 'Close to ' + basis : 'Similar'; out.kind = 'neutral'; return out; }
+  if (d.up === null) { out.pill = r > 0 ? 'More' : 'Less'; out.kind = 'neutral'; return out; }
+  const good = (r > 0) === d.up;
+  out.pill = good ? (target ? 'Ahead' : 'Above') : (target ? 'Behind' : 'Below'); out.kind = good ? 'good' : 'bad';
+  return out;
+}
+const V3_PILL_KIND = { good: 'v3-pill-good', bad: 'v3-pill-bad', warn: 'v3-pill-warn', neutral: 'v3-pill-none', line: 'v3-pill-line' };
+// Bars by day (to 31 days), Monday weeks (a preset over 31 days), 7-day blocks (a custom range over 31 days), months (over 200 days).
+function v3HomeBars(H, cmpSeries) {
+  const now = (H.series && H.series.now) || [];
+  if (!now.length) return null;
+  const grain = H.n <= 31 ? 'day' : H.n > 200 ? 'month' : H.custom ? 'block' : 'week';
+  const idx = {}, buckets = [];
+  const keyOf = (day, i) => grain === 'day' ? day : grain === 'month' ? day.slice(0, 7) : grain === 'block' ? 'b' + Math.floor(i / 7) : (() => { let m = day; while (v3Utc(m).getUTCDay() !== 1) m = v3IsoAdd(m, -1); return m; })();
+  now.forEach((r, i) => { const day = String(r.day).slice(0, 10), k = keyOf(day, v3DaysBetween(H.a, day) - 1);
+    if (idx[k] == null) { idx[k] = buckets.length; buckets.push({ k, first: day, last: day, s: 0, ad: 0, cs: null, cad: null }); }
+    const b = buckets[idx[k]]; b.last = day; b.s += Number(r.sales) || 0; b.ad += Number(r.spend) || 0; });
+  // the comparison's day i sits in the bucket of this period's day i
+  const offsetBucket = {}; now.forEach(r => { const day = String(r.day).slice(0, 10), off = v3DaysBetween(H.a, day) - 1; offsetBucket[off] = idx[keyOf(day, off)]; });
+  if (cmpSeries && cmpSeries.rows.length) cmpSeries.rows.forEach(r => { const off = v3DaysBetween(cmpSeries.a, String(r.day).slice(0, 10)) - 1, bi = offsetBucket[off];
+    if (bi == null) return; const b = buckets[bi]; b.cs = (b.cs || 0) + (Number(r.sales) || 0); b.cad = (b.cad || 0) + (Number(r.spend) || 0); });
+  const every = buckets.length > 16 ? Math.ceil(buckets.length / 8) : 1;
+  buckets.forEach((b, i) => { b.name = grain === 'day' ? v3DowDay(b.first) : grain === 'month' ? V3_MON[+b.k.slice(5, 7) - 1] + ' ' + b.k.slice(0, 4) : v3DateSpan(b.first, b.last);
+    b.tick = i % every ? '' : grain === 'day' ? String(+b.first.slice(8, 10)) + (i === 0 || b.first.slice(8, 10) === '01' ? ' ' + V3_MON[+b.first.slice(5, 7) - 1] : '') : grain === 'month' ? V3_MON[+b.k.slice(5, 7) - 1] : v3Day(b.first); });
+  return { grain, buckets };
+}
+// Black Friday is the day after the fourth Thursday of November.
+function v3BlackFriday(year) { const d = new Date(Date.UTC(year, 10, 1)); let n = 0; while (true) { if (d.getUTCDay() === 4 && ++n === 4) break; d.setUTCDate(d.getUTCDate() + 1); } d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+function V3HomeWhat() {
+  const H = useV3HomeDates();
+  const [cmpOpen, setCmpOpen] = React.useState(false);
+  const plan = useV3HomePlan(H, H.D.cmp === 'plan' || H.D.cmp === 'forecast' || cmpOpen);
+  // the chart before 1372: the ladder's days (its sales leave out shipping, which the note says)
+  const lad = useV3Rows(H.newRow ? 'home-ladder-off' : 'home-periods', H.newRow ? V3_NO_ROWS_Q : V3_PERIODS_Q);
+  const fig = useV3Figures();
+  if (H.loading) return (<><div className="v3-hj-eyebrow">What</div>
+    <section className="v3-panel v3-hj-figs" aria-label="Figures" aria-busy="true"><div className="v3-hj-strip">{V3_HOME_FIGS.map(d => <div key={d.k} className="v3-hj-fig"><span className="k">{d.label}</span><span className="v3-skel v3-hj-skel"/></div>)}</div></section>
+    <section className="v3-panel" aria-label="Sales and ad spend" aria-busy="true"><div className="v3-hj-chart"><div className="v3-hj-bars v3-hj-bars-s v3-skel"/><div className="v3-hj-bars v3-hj-bars-a v3-skel"/></div></section></>);
+  if (H.cacheErr && !H.now) return (<><div className="v3-hj-eyebrow">What</div><section className="v3-panel" aria-label="Figures"><V3LoadFailed what="The figures"/></section></>);
+  const shop = v3Source('sales_30d');
+  if (H.empty || (H.now && H.now.held && !(H.now.o > 0) && shop && (shop.state === 'pending_sync' || shop.state === 'needs_input')))
+    return (<><div className="v3-hj-eyebrow">What</div><section className="v3-panel" aria-label="Figures"><p className="v3-panel-note">Connect Shopify to see sales.
+      <button type="button" className="v3-panel-link" onClick={() => window.__oiGo && window.__oiGo('settings', 'connections')}>Connections</button></p></section></>);
+  const opts = v3HomeCmpOptions(H, plan.row, plan.state), B = v3HomeBasis(H, opts), basis = B.basis;
+  const N = H.now, C = v3HomeCmpWin(H, basis, plan.row);
+  const failed = !!H.err && !N;
+  const noColour = H.isWeek && basis === 'prev';
+  const cells = V3_HOME_FIGS.map(d => v3HomeFigCell(d, N, C, basis, noColour));
+  const against = basis ? 'Against ' + (basis === 'typical' ? (H.base.week.against || 'a typical week').toLowerCase() : basis === 'plan' ? 'the plan for ' + opts.plan.dates : basis === 'forecast' ? 'the forecast for ' + opts.forecast.dates
+    : (basis === 'prev' ? 'the period before, ' : basis === 'ly' ? 'the same dates last year, ' : 'the same weekdays last year, ') + opts[basis].dates) : 'No comparison is held for these dates';
+  // the 30 days are the registered figures: where the strip and the registry are on the same days they must agree
+  const reg = !H.custom && H.D.period === '30d' && N && N.held ? v3Fig('sales_30d', fig.rows).value : null;
+  const off = reg != null && N.s != null && Math.abs(N.s - reg) > Math.max(1, Math.abs(reg) * 0.005);
+  const notes = [];
+  if (off && !H.newRow) notes.push('Sales here leave out shipping until the next update; the registered figure for these 30 days is ' + v3Gbp(reg) + '.');
+  if (N && N.held && N.daysHeld != null && N.days != null && N.daysHeld < N.days) notes.push('The shop’s first day is ' + v3Day(H.first, true) + ', so ' + fmtCount(N.daysHeld) + ' of these ' + fmtCount(N.days) + ' days hold sales.');
+  if (noColour) notes.push('One week against the week before is mostly noise, so the changes carry no colour.');
+  if (basis && opts[basis].miss && basis !== 'typical') notes.push(opts[basis].miss + '.');
+  if (H.D.period === '12m' && !H.custom && basis === 'ly') notes.push('For 12 months, last year and the period before are the same days.');
+  // chart: this period's bars against the comparison's; a target has no day-by-day split, so an earlier period stands in for shape
+  const serKey = basis && H.series && H.series[basis] && H.series[basis].length ? basis : ['lyw', 'ly', 'prev'].find(k => H.series && H.series[k] && H.series[k].length && H[k] && H[k].held) || null;
+  let series = H.series, serFrom = 'read';
+  if (!series && lad.rows && N) { const rows = lad.rows.map(r => ({ day: String(r.day).slice(0, 10), sales: Number(r.net_sales) || 0, spend: Number(r.paid_spend) || 0 }));
+    const cut = (a, e) => rows.filter(r => r.day >= a && r.day <= e); series = { now: cut(H.a, H.e) }; ['prev', 'ly', 'lyw'].forEach(k => { series[k] = H[k] && H[k].held ? cut(H.want[k][0], H.want[k][1]) : []; }); serFrom = 'ladder'; }
+  const HS = Object.assign({}, H, { series });
+  const sk = serFrom === 'read' ? serKey : (basis && series && series[basis] && series[basis].length ? basis : ['lyw', 'ly', 'prev'].find(k => series && series[k] && series[k].length) || null);
+  const bars = series ? v3HomeBars(HS, sk ? { a: H.want[sk][0], rows: series[sk] } : null) : null;
+  const cn = [];
+  if (bars) {
+    if (sk && sk !== basis && basis) cn.push((basis === 'plan' ? 'The plan' : basis === 'forecast' ? 'The forecast' : 'The typical figure') + ' has no ' + ({ day: 'day-by-day', week: 'week-by-week', block: 'week-by-week', month: 'month-by-month' })[bars.grain] + ' split, so the bars show ' + V3_CMP_NAME[sk].toLowerCase() + ' for shape.');
+    if (bars.grain === 'month' && H.a.slice(8, 10) !== '01') cn.push('Bars are calendar months, so the first and last hold part of a month. The totals below use the exact dates.');
+    if (bars.grain === 'week' && v3Utc(H.a).getUTCDay() !== 1) cn.push('Bars are weeks starting Monday, so the first holds ' + v3DateSpan(H.a, bars.buckets[0].last) + ' only.');
+    if (bars.grain === 'block') { const rem = H.n % 7; cn.push('Bars are 7-day blocks from ' + v3Day(H.a) + (rem ? '; the last holds ' + rem + (rem === 1 ? ' day.' : ' days.') : '.')); }
+    const bf = v3BlackFriday(+H.e.slice(0, 4)), bfLy = v3BlackFriday(+H.e.slice(0, 4) - 1);
+    if (bars.grain === 'day' && bf >= H.a && bf <= H.e && (sk === 'lyw' || sk === 'ly')) { const aligned = v3IsoAdd(bf, -364) === bfLy, gap = v3DaysBetween(v3YearShift(bf, -1), bfLy) - 1;
+      if (sk === 'lyw' && aligned) cn.push('Black Friday, ' + v3Day(bf) + ', sits against Black Friday last year, ' + v3Day(bfLy) + '.');
+      if (sk === 'ly' && gap !== 0) cn.push('Black Friday was ' + v3Day(bfLy) + ' last year, ' + Math.abs(gap) + (Math.abs(gap) === 1 ? ' day ' : ' days ') + (gap > 0 ? 'later' : 'earlier') + '.' + (aligned ? ' Last year, same weekdays lines the two up.' : '')); }
+    if (serFrom === 'ladder') cn.push('Bars leave out shipping until the next update.');
+  }
+  const maxS = bars ? Math.max(1, ...bars.buckets.map(b => Math.max(b.s, b.cs || 0))) : 1, maxA = bars ? Math.max(1, ...bars.buckets.map(b => Math.max(b.ad, b.cad || 0))) : 1;
+  const hasCmp = bars && bars.buckets.some(b => b.cs != null);
+  const pc = (v, m) => Math.max(0, Math.min(100, v / m * 100)) + '%';
+  // totals: sales change, the ad spend ratio, sales for each pound of ad spend
+  const TC = C && C.s != null && C.ad != null ? C : (sk && H[sk] && H[sk].held ? H[sk] : null), tKey = TC === C ? basis : sk;
+  const facts = N && N.held && TC && TC.s > 0 ? (() => { const ratio = TC.ad > 0 ? N.ad / TC.ad : null, mer = w => (w.ad > 0 ? w.s / w.ad : null);
+    return [{ k: 'Sales', v: v3PctSigned((N.s - TC.s) / TC.s), sub: v3Gbp(N.s) + ' against ' + v3Gbp(TC.s) },
+      { k: 'Ad spend', v: ratio == null ? FMT_NONE : ratio >= 1.5 ? (Math.round(ratio * 10) / 10) + ' times' : v3PctSigned(ratio - 1), sub: v3Gbp(N.ad) + ' against ' + v3Gbp(TC.ad) },
+      { k: 'Sales for each £1 of ad spend', v: mer(N) == null ? FMT_NONE : fmtMoney(mer(N), 2), sub: mer(TC) == null ? '' : 'against ' + fmtMoney(mer(TC), 2) }]; })() : null;
+  const cmpCols = ['prev', 'ly', 'lyw', 'plan', 'forecast'].filter(k => opts[k].ok);
+  return (<>
+    {B.note && <p className="v3-hj-datenote" role="status">{B.note}</p>}
+    <div className="v3-hj-eyebrow">What</div>
+    <section className="v3-panel v3-hj-figs" aria-label="Figures" aria-busy={H.busy && !N}>
+      <p className="v3-hj-sub">{against}</p>
+      {failed ? <p className="v3-panel-note">Couldn’t load these dates. <button type="button" className="v3-panel-link" onClick={H.retry}>Try again</button></p>
+        : <div className="v3-hj-strip">{cells.map(c => (<div className="v3-hj-fig" key={c.label}>
+          <span className="k">{c.label}</span>
+          {c.none ? <><span className="none">{H.busy ? '' : 'Not held'}</span><span className="a">{c.against}</span></>
+            : <><span className="v">{c.value}</span><span className="a">{c.against}</span>
+              {c.range && <div className="v3-hj-range" role="img" aria-label={c.pill}><i style={{ left: c.range.lo + '%', width: c.range.w + '%' }}/><b style={{ left: c.range.dot + '%' }}/></div>}
+              <div className="c"><span>{c.change}</span>{c.pill && <span className={'v3-pill ' + V3_PILL_KIND[c.kind]}>{c.pill}</span>}</div></>}
+        </div>))}</div>}
+      {notes.length > 0 && <p className="v3-hj-sub v3-hj-sub-foot">{notes.join(' ')}</p>}
+      {!failed && N && <details className="v3-hj-every" onToggle={e => setCmpOpen(e.currentTarget.open)}><summary>Every comparison</summary>
+        <div className="v3-hj-scroll"><table className="v3-home-table v3-hj-everytbl"><thead><tr><th>Measure</th><th className="r">{v3DateSpan(H.a, H.e)}</th>
+          {cmpCols.map(k => <th key={k} className="r">{V3_CMP_NAME[k]}<small>{opts[k].dates}</small></th>)}</tr></thead>
+          <tbody>{V3_HOME_FIGS.map(d => { const now = v3HomeVal(N, d.k); return (<tr key={d.k}><td className="v3-home-act"><span className="v3-home-title-static">{d.label}</span></td>
+            <td className="v3-home-num">{now == null ? <span className="v3-why-exp">Not held</span> : <b>{d.f(now)}</b>}</td>
+            {cmpCols.map(k => { const c = v3HomeVal(v3HomeCmpWin(H, k, plan.row), d.k);
+              if (c == null) return <td key={k} className="v3-home-num v3-why-exp">Not held</td>;
+              const r = now != null && Math.abs(c) > 0 ? (now - c) / Math.abs(c) : null, flat = r == null || d.up === null || (H.isWeek && k === 'prev') || Math.abs(r) < 0.03;
+              return <td key={k} className="v3-home-num">{d.f(c)}{r != null && <span className={'v3-home-chg ' + (flat ? '' : (r > 0) === d.up ? 'v3-up' : 'v3-down')}>{v3PctSigned(r)}</span>}</td>; })}</tr>); })}</tbody></table></div>
+        {opts.typical.ok && <p className="v3-panel-note">{H.base.week.against || 'Typical week'} {v3GbpRound(H.base.week.expected)} in sales{H.base.week.range_lo != null && H.base.week.range_hi != null ? ', normal range ' + v3GbpRound(H.base.week.range_lo) + ' to ' + v3GbpRound(H.base.week.range_hi) : ''}.</p>}
+      </details>}
+    </section>
+    {!failed && bars && bars.buckets.length > 0 && <section className="v3-panel" aria-label="Sales and ad spend">
+      <div className="v3-panel-head"><h2>Sales and ad spend {({ day: 'a day', week: 'a week', block: 'a week', month: 'a month' })[bars.grain]}</h2>
+        <div className="v3-hj-legend"><span><i className="now"/>{H.label}, {v3DateSpan(H.a, H.e)}</span>{hasCmp && sk && <span><i className="cmp"/>{V3_CMP_NAME[sk]}, {v3DateSpan(H.want[sk][0], H.want[sk][1])}</span>}</div></div>
+      <div className="v3-hj-chart">
+        {cn.length > 0 && <span className="v3-hj-cnote">{cn.join(' ')}</span>}
+        <span className="v3-hj-clab">Sales</span>
+        <div className="v3-hj-bars v3-hj-bars-s">{bars.buckets.map(b => (<div key={b.k} title={b.name + ': ' + v3Gbp(b.s) + (b.cs != null ? ' against ' + v3Gbp(b.cs) : '')}>
+          {hasCmp && <i className="cmp" style={{ height: pc(b.cs || 0, maxS) }}/>}<i className="now" style={{ height: pc(b.s, maxS) }}/></div>))}</div>
+        <span className="v3-hj-clab">Ad spend</span>
+        <div className="v3-hj-bars v3-hj-bars-a">{bars.buckets.map(b => (<div key={b.k} title={b.name + ': ' + v3Gbp(b.ad) + (b.cad != null ? ' against ' + v3Gbp(b.cad) : '')}>
+          {hasCmp && <i className="cmp" style={{ height: pc(b.cad || 0, maxA) }}/>}<i className="ads" style={{ height: pc(b.ad, maxA) }}/></div>))}</div>
+        <div className="v3-hj-ticks" aria-hidden="true">{bars.buckets.map(b => <div key={b.k}>{b.tick}</div>)}</div>
+      </div>
+      {facts && <><p className="v3-hj-sub v3-hj-sub-top">Totals against {tKey === 'plan' ? 'the plan' : tKey === 'forecast' ? 'the forecast' : (tKey === 'prev' ? 'the period before, ' : tKey === 'ly' ? 'the same dates last year, ' : 'the same weekdays last year, ') + opts[tKey].dates}{tKey !== basis && basis ? ', as ' + V3_CMP_NAME[basis].toLowerCase() + ' has no sales and ad spend split' : ''}</p>
+        <div className="v3-hj-facts">{facts.map(f => <div key={f.k}><span className="k">{f.k}</span><span className="v">{f.v}</span><span className="k">{f.sub}</span></div>)}</div></>}
+    </section>}
+  </>);
+}
+// "Figures to Mon 7 Dec, updated 10:23"
+function V3HomeFresh() {
+  const H = useV3HomeDates();
+  if (!H.y) return <V3HomeUpdated/>;
+  const t = H.generatedAt ? new Date(H.generatedAt) : null;
+  const stale = H.y < v3IsoAdd(new Date().toISOString().slice(0, 10), -1);
+  return <span className={'v3-muted v3-home-updated' + (stale ? ' v3-hj-stale' : '')} title="Shopify orders arrive every 30 minutes and ad spend every 2 hours. The figures are worked out again every hour.">
+    Figures to {v3DowDay(H.y)}{t && isFinite(t.getTime()) ? ', updated ' + t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}</span>;
+}
+// ── So what, Now what, the levers, every part, the lessons ──────────────────────────────────────────────────
+// Each panel reads a function that sits beside the engine (fn_home_parts 1373, fn_home_board 1374, fn_home_running
+// 1376). Where one is not there yet the panel Home had before stands in, so nothing is dropped.
+const v3One = name => (sb, b) => sb.rpc(name, { p_brand: b }).then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
+const V3_HOME_PARTS_Q = v3One('fn_home_parts'), V3_HOME_BOARD_Q = v3One('fn_home_board'), V3_HOME_RUNNING_Q = v3One('fn_home_running');
+const v3HomeRead = q => ({ v: q.rows && q.rows[0] ? q.rows[0] : null, missing: !!q.err, loading: !q.rows && !q.err, retry: q.retry });
+const V3_PART_STATE = { red: ['Hitting profit', 'bad'], amber: ['Watch', 'warn'], green: ['Working', 'good'], grey: ['Not measured', 'neutral'] };
+const v3PerWords = p => (p === 'once' ? 'once' : p === 'week' ? 'a week' : p === 'quarter' ? 'a quarter' : p === 'year' ? 'a year' : 'a month');
+const v3Fri = (weeks) => { let d = new Date().toISOString().slice(0, 10); while (v3Utc(d).getUTCDay() !== 5) d = v3IsoAdd(d, 1); return v3IsoAdd(d, 7 * weeks); };
+const v3FirstMonJan = () => { const t = new Date(), y = t.getUTCFullYear() + (t.getUTCMonth() >= 6 ? 1 : 0); let d = y + '-01-02'; while (v3Utc(d).getUTCDay() !== 1) d = v3IsoAdd(d, 1); return d; };
+function v3HomeGoPart(arm) { try { window.dispatchEvent(new CustomEvent('v3-hj-part', { detail: arm })); } catch (e) {} }
+
+function V3HomeFindings({ board }) {
+  const P = v3HomeRead(useV3Rows('home-parts', V3_HOME_PARTS_Q));
+  const { L } = useV3Lights();
+  if (P.loading) return <section className="v3-panel" aria-label="Findings" aria-busy="true"><div className="v3-panel-head"><h2>Findings</h2></div><div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
+  if (!Array.isArray(P.v)) return <V3HomeCauses board={board}/>;   // before 1373: the measures behind plan, as today
+  const parts = P.v.filter(p => !p.hidden);
+  const bad = parts.filter(p => (p.state === 'red' || p.state === 'amber') && p.lead).sort((a, b) => Math.abs(Number(b.impact_gbp) || 0) - Math.abs(Number(a.impact_gbp) || 0)).slice(0, 3);
+  const M = (L && L.metrics) || {};
+  const good = Object.keys(M).map(k => M[k]).filter(e => e && e.scope_kind === 'brand' && e.light === 'green' && e.label && e.value_text && e.expected_text).slice(0, 3);
+  return (<section className="v3-panel v3-hj-findings" aria-label="Findings">
+    <div className="v3-panel-head"><h2>Findings</h2><span className="v3-muted">Largest first, {v3L30(true)}</span></div>
+    {bad.length === 0 ? <p className="v3-panel-note">{parts.some(p => p.metrics > 0) ? 'No part is behind its line.' : 'Nothing to read yet.'}</p>
+      : bad.map(p => { const S = V3_PART_STATE[p.state] || V3_PART_STATE.grey, l = p.lead; return (<div className="v3-hj-finding" key={p.arm}>
+        <div className="p"><b>{p.arm}</b><span className={'v3-pill ' + V3_PILL_KIND[S[1]]}>{S[0]}</span></div>
+        <span className="t">{l.name}{l.expected_text ? ' against ' + l.expected_text + (l.comparison ? ', ' + l.comparison : '') : ''}{l.d0 && l.d1 ? ', ' + v3DateSpan(String(l.d0).slice(0, 10), String(l.d1).slice(0, 10)) : ''}</span>
+        <span className="f">{l.value_text || FMT_NONE}</span>
+        <div className="i">{p.impact_gbp != null ? <span className="f">{v3Gbp(Math.abs(Number(p.impact_gbp)))}</span> : <span className="v3-muted">No figure</span>}<span className="v3-muted">{p.impact_when || ''}</span></div>
+        <button type="button" className="v3-btn v3-btn-q" onClick={() => v3HomeGoPart(p.arm)}>Cause</button></div>); })}
+    {good.length > 0 && <div className="v3-hj-working">{good.map(e => (<div key={e.label}><span className="v3-pill v3-pill-good">Working</span>
+      <div className="kv"><span>{e.label}</span><span className="f">{e.value_text}</span></div><span className="v3-muted">against {e.expected_text}</span></div>))}</div>}
+  </section>);
+}
+
+// One decision of the week: Approve (who and by when, then saved), Change (two alternatives), Not now, Undo.
+function V3HomeWeekRow({ n, r, rule, because, onDone }) {
+  const [mode, setMode] = React.useState('open');   // open, confirm, change, closed
+  const [who, setWho] = React.useState('You');
+  const dues = [[v3Fri(0), 'Fri this week'], [v3Fri(1), 'Fri next week'], [v3FirstMonJan(), v3DowDay(v3FirstMonJan())]];
+  const [due, setDue] = React.useState(dues[0][0]);
+  const [st, setSt] = React.useState({ text: '', busy: false, err: '' });
+  const ext = r.external_id;
+  const run = async (fn, text) => { setSt({ text: '', busy: true, err: '' });
+    try { await fn(); setSt({ text, busy: false, err: '' }); setMode(text ? 'closed' : 'open'); v3QRefresh(['home-running', 'home-board', 'board-moves']); if (onDone) onDone(); }
+    catch (e) { setSt({ text: '', busy: false, err: String((e && e.message) || e) }); } };
+  const approve = () => run(async () => { const sb = window.FRKL_LIVE && window.FRKL_LIVE.sb, b = window.FRKL_LIVE && window.FRKL_LIVE.brandId;
+    if (!sb || !b) throw new Error('Your session expired. Refresh the page and sign in again.');
+    const q = await sb.rpc('fn_action_take_on', { p_brand: b, p_external_id: ext, p_owner: who, p_due: due });
+    if (q && q.error) { if (/PGRST202|42883|not find the function/i.test(String(q.error.code) + ' ' + String(q.error.message))) await v3Decide(ext, 'do'); else throw new Error(q.error.message || 'Could not save. Try again.'); }
+  }, 'Approved, ' + who + ' by ' + v3DowDay(due));
+  const park = () => { const until = v3IsoAdd(new Date().toISOString().slice(0, 10), 14); return run(() => v3Decide(ext, 'not_now', until, null), 'Not now, back on ' + v3Day(until)); };
+  const alt = a => { const until = v3IsoAdd(new Date().toISOString().slice(0, 10), 28); return run(() => v3Decide(ext, 'not_now', until, 'Chose: ' + a.label), a.status || a.label); };
+  const undo = () => run(() => v3Decide(ext, 'reopen'), '');
+  const d = r.design || null, prep = d ? [['Check', d.check], ['Measure', d.measure], ['Works if', d.works_if], ['Holds back', d.holds_back]].filter(x => x[1]) : [];
+  const alts = Array.isArray(r.alts) ? r.alts.slice(0, 2) : [];
+  const title = r.title || v3KeyWords(ext);
+  return (<div className="v3-hj-week">
+    <div className="l"><span className="n">{n}</span><div className="b">
+      <div className="h"><b>{title}</b>{r.part && <span className="v3-muted">{r.part}</span>}</div>
+      {because && <span className="w">{because}</span>}
+      {r.after && !r.after.done && <span className="w">Starts after: {r.after.title || v3KeyWords(r.after.external_id)}</span>}
+      {prep.length > 0 && <dl className="v3-hj-prep">{prep.map(x => <div key={x[0]}><dt>{x[0]}</dt><dd>{x[1]}</dd></div>)}</dl>}
+      <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, ext)}>Root cause and test design</button></div>
+    </div></div>
+    <div className="r">
+      <div className="worth">{r.gbp != null && Number(r.gbp) > 0 ? <><span className="f">{v3Gbp(r.gbp)}</span><span className="v3-muted">{v3PerWords(r.per)}</span></> : <span className="v3-muted">No figure</span>}</div>
+      {mode === 'open' && <div className="v3-hj-btns"><button type="button" className="v3-btn v3-db-apply" disabled={st.busy} onClick={() => setMode('confirm')}>Approve</button>
+        {alts.length > 0 && <button type="button" className="v3-btn" disabled={st.busy} onClick={() => setMode('change')}>Change</button>}
+        <button type="button" className="v3-btn v3-btn-q" disabled={st.busy} onClick={park}>Not now</button></div>}
+      {mode === 'confirm' && <div className="v3-hj-confirm">
+        <div><span className="v3-db-lab">Who does it</span><div className="v3-seg" role="group" aria-label="Who does it">{['You', 'Your agency'].map(o => <button key={o} type="button" aria-pressed={who === o} onClick={() => setWho(o)}>{o}</button>)}</div></div>
+        <div><span className="v3-db-lab">Done by</span><div className="v3-seg" role="group" aria-label="Done by">{dues.map(o => <button key={o[0]} type="button" aria-pressed={due === o[0]} onClick={() => setDue(o[0])}>{o[1]}</button>)}</div></div>
+        <dl className="v3-hj-prep"><div><dt>Done when</dt><dd>{(rule && rule.done_when) || 'You say it is done'}</dd></div>{rule && rule.in_place_when && <div><dt>In place when</dt><dd>{rule.in_place_when}</dd></div>}</dl>
+        <div className="v3-hj-btns"><button type="button" className="v3-btn v3-db-apply" disabled={st.busy} onClick={approve}>{st.busy ? 'Saving' : 'Approve'}</button><button type="button" className="v3-btn v3-btn-q" disabled={st.busy} onClick={() => setMode('open')}>Back</button></div></div>}
+      {mode === 'change' && <div className="v3-hj-btns">{alts.map(a => <button key={a.label} type="button" className="v3-btn" disabled={st.busy} title={a.run || undefined} onClick={() => alt(a)}>{a.label}</button>)}
+        <button type="button" className="v3-btn v3-btn-q" onClick={() => setMode('open')}>Back</button></div>}
+      {mode === 'closed' && <div className="v3-hj-btns"><span className="v3-pill v3-pill-none">{st.text}</span><button type="button" className="v3-btn v3-btn-q" disabled={st.busy} onClick={undo}>Undo</button></div>}
+      {st.err && <span className="v3-down" role="alert">{st.err} <button type="button" className="v3-panel-link" onClick={() => setSt({ text: '', busy: false, err: '' })}>Try again</button></span>}
+    </div>
+  </div>);
+}
+function V3HomeBudget({ own }) {
+  const H = useV3HomeDates();
+  const plan = useV3HomePlan(H, true);
+  const bd = plan.row && plan.row.budget_decision;
+  const key = (v3DatesKey() || 'v3-dates:x') + ':budget';
+  const [pick, setPick] = React.useState(() => { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } });
+  if (!bd || !bd.show) return null;
+  const save = v => { setPick(v); try { if (v) localStorage.setItem(key, v); else localStorage.removeItem(key); } catch (e) {} };
+  const words = { rework: 'Reworking the plan', test: 'Testing after Christmas', keep: 'Keeping the plan' };
+  const row = (<div className="v3-hj-week">
+    <div className="l"><span className="n"/><div className="b">
+      <div className="h"><b>Ad budget</b><span className="v3-muted">Plan and forecast</span></div>
+      <dl className="v3-hj-prep"><div><dt>Next new customer costs</dt><dd className="f">{bd.plan_cac != null ? fmtMoney(bd.plan_cac) : FMT_NONE}</dd></div>
+        <div><dt>A first order keeps</dt><dd className="f">{bd.first_order_keeps != null ? fmtMoney(bd.first_order_keeps, 2) : FMT_NONE}</dd></div></dl>
+      {bd.basis && <span className="w">{bd.basis}</span>}</div></div>
+    <div className="r">{!pick ? <div className="v3-hj-btns"><button type="button" className="v3-btn" onClick={() => { save('rework'); window.__oiGo && window.__oiGo('goal'); }}>Rework the plan</button>
+      <button type="button" className="v3-btn" onClick={() => save('test')}>Test after Christmas</button><button type="button" className="v3-btn v3-btn-q" onClick={() => save('keep')}>Keep the plan</button></div>
+      : <div className="v3-hj-btns"><span className="v3-pill v3-pill-none">{words[pick] || pick}</span><button type="button" className="v3-btn v3-btn-q" onClick={() => save('')}>Undo</button></div>}</div>
+  </div>);
+  // before 1374 the actions table stands in for This week, so the decision sits in a panel of its own
+  return own ? <section className="v3-panel" aria-label="Ad budget">{row}</section> : row;
+}
+function V3HomeThisWeek({ q, board }) {
+  const B = v3HomeRead(useV3Rows('home-board', V3_HOME_BOARD_Q));
+  const R = v3HomeRead(useV3Rows('home-running', V3_HOME_RUNNING_Q));
+  const lights = useV3Lights();
+  const [decided, setDecided] = React.useState(0);
+  if (B.loading) return <section className="v3-panel" aria-label="This week" aria-busy="true"><div className="v3-panel-head"><h2>This week</h2></div><div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
+  if (!B.v || !Array.isArray(B.v.rows)) return <><V3HomeActions q={q} board={board}/><V3HomeBudget own/></>;   // before 1374: the actions table, as today
+  const rules = {}; ((R.v && R.v.open) || []).forEach(o => { rules[o.external_id] = o; });
+  const rows = B.v.rows.filter(r => !r.taken_on && !r.small).slice(0, 3);
+  return (<section className="v3-panel v3-hj-weeks" id="v3-queue" aria-label="This week">
+    <div className="v3-panel-head"><h2>This week</h2><span className="v3-muted"><span className="f">{decided}</span> of {rows.length} decided</span>
+      <button type="button" className="v3-panel-link" onClick={() => window.__oiNav && window.__oiNav('actions', 'queue')}>View all</button></div>
+    {rows.length === 0 ? <p className="v3-panel-note">No decisions this week.</p>
+      : rows.map((r, i) => <V3HomeWeekRow key={r.external_id} n={i + 1} r={r} rule={rules[r.external_id]} because={v3RowBecause(lights.L, r.external_id)} onDone={() => setDecided(d => Math.min(rows.length, d + 1))}/>)}
+    <V3HomeBudget/>
+  </section>);
+}
+
+const V3_RUN_STEPS = ['Approved', 'Done', 'In place', 'Measuring', 'Read'];
+const V3_RUN_FLAG = { late: 'Not done by its date', not_in_place: 'Not in place', stop_early: 'Stop-early test crossed', stale_source: 'Source not read this week', part_week: 'Seen done on part of a week' };
+function V3HomeRunning({ board }) {
+  const R = v3HomeRead(useV3Rows('home-running', V3_HOME_RUNNING_Q));
+  const res = useV3Rows('brand-results', V3_RESULTS_Q);
+  const [busy, setBusy] = React.useState('');
+  const [err, setErr] = React.useState('');
+  if (R.loading) return null;
+  let rows, counts, full = !!(R.v && Array.isArray(R.v.rows));
+  if (full) { rows = R.v.rows.filter(r => Number(r.step) < 5); counts = R.v.counts || {}; }
+  else {
+    // before 1376: the rows taken on and the done rows still being followed, without who, due or in place
+    const live = board && board.rows ? v3LiveRows(board.rows) : [];
+    const followed = res.rows && res.rows[0] && Array.isArray(res.rows[0].rows) ? res.rows[0].rows.filter(r => V3_RES_BEING.has(r.label)) : [];
+    rows = live.filter(r => r.taken_on || r.accepted_at).map(r => ({ external_id: r.external_id, title: v3SplitTitle(v3PlainAction(Object.assign({}, r, { plan: null })).title)[0], step: 1 }))
+      .concat(followed.map(r => ({ external_id: r.external_id, title: v3MoveShort(r), step: r.label === 'waiting' ? 2 : 4, check: r.due_on ? { on: r.due_on } : null, reading: r.now ? { text: v3ResNow(r.now) } : null })));
+    counts = {}; rows.forEach(r => { const k = ['approved', 'done', 'in_place', 'measuring', 'read'][r.step - 1]; counts[k] = (counts[k] || 0) + 1; });
+  }
+  if (!rows.length) return null;
+  const act = async (ext, decision) => { setBusy(ext); setErr('');
+    try { await v3Decide(ext, decision); v3QRefresh(['home-running', 'home-board', 'board-moves', 'brand-results']); } catch (e) { setErr(String((e && e.message) || e)); }
+    setBusy(''); };
+  return (<section className="v3-panel v3-hj-running" aria-label="Running">
+    <div className="v3-panel-head"><h2>Running</h2><span className="v3-muted"><span className="f">{rows.length}</span> in progress</span></div>
+    <div className="v3-hj-facts v3-hj-stagecounts">{V3_RUN_STEPS.map((s, i) => <div key={s}><span className="k">{s}</span><span className="v">{fmtCount(counts[['approved', 'done', 'in_place', 'measuring', 'read'][i]] || 0)}</span></div>)}</div>
+    {err && <p className="v3-panel-note v3-down" role="alert">{err}</p>}
+    {rows.map(x => { const step = Number(x.step) || 1, flags = Array.isArray(x.flags) ? x.flags : [], now = V3_RUN_STEPS[step - 1];
+      return (<div className="v3-hj-run" key={x.external_id}>
+        <div className="top"><div className="h"><b>{x.title || v3KeyWords(x.external_id)}</b>{x.part && <span className="v3-muted">{x.part}</span>}
+          {flags.map(f => <span key={f} className="v3-pill v3-pill-warn">{V3_RUN_FLAG[f] || v3KeyWords(f)}</span>)}</div>
+          <div className="v3-hj-btns">{step === 1 && <button type="button" className="v3-btn" disabled={busy === x.external_id} onClick={() => act(x.external_id, 'done')}>Mark done</button>}
+            {step === 1 && <button type="button" className="v3-btn v3-btn-q" disabled={busy === x.external_id} onClick={() => act(x.external_id, 'reopen')}>Undo</button>}
+            {step > 1 && x.seen_done && <button type="button" className="v3-btn v3-btn-q" disabled={busy === x.external_id} onClick={() => act(x.external_id, 'reopen')}>Reopen</button>}</div></div>
+        <div className="v3-hj-steps" role="img" aria-label={'Step ' + step + ' of 5: ' + now}>{V3_RUN_STEPS.map((s, i) => <div key={s} data-on={i < step ? '1' : '0'} data-now={i === step - 1 ? '1' : '0'}><i/><span>{s}</span></div>)}</div>
+        {full && <div className="v3-hj-runcols">
+          <div><span className="v3-db-lab">Who and when</span><span>{x.who || 'Not set'}</span><span className="v3-muted">{x.due_on ? 'by ' + v3DowDay(String(x.due_on).slice(0, 10)) : ''}</span></div>
+          <div><span className="v3-db-lab">Done when</span><span>{x.done_when || 'You say it is done'}</span></div>
+          <div><span className="v3-db-lab">In place when</span><span>{x.in_place_when || FMT_NONE}</span></div>
+          <div><span className="v3-db-lab">Latest reading</span><span>{(x.reading && x.reading.text) || FMT_NONE}</span>{x.source_read_on && <span className="v3-muted">read {v3Day(String(x.source_read_on).slice(0, 10))}</span>}</div>
+          <div><span className="v3-db-lab">Checked on</span><span>{x.check ? ((x.check.on ? v3Day(String(x.check.on).slice(0, 10)) : '') + (x.check.measure ? (x.check.on ? ', ' : '') + x.check.measure : '')) || x.check.text || FMT_NONE : FMT_NONE}</span>
+            {x.guard && x.guard.text && <><span className="v3-db-lab">Stops early if</span><span>{x.guard.text}</span></>}</div></div>}
+        {!full && (x.reading || x.check) && <p className="v3-panel-note">{x.reading ? x.reading.text + '. ' : ''}{x.check && x.check.on ? 'Checked on ' + v3Day(String(x.check.on).slice(0, 10)) + '.' : ''}</p>}
+        {x.note && <p className="v3-panel-note">{x.note}</p>}
+      </div>); })}
+  </section>);
+}
+
+function V3HomeLevers() {
+  const B = v3HomeRead(useV3Rows('home-board', V3_HOME_BOARD_Q));
+  const lv = B.v && Array.isArray(B.v.levers) ? B.v.levers : [];
+  if (!lv.length) return null;
+  return (<section className="v3-panel" aria-label="Levers">
+    <div className="v3-panel-head"><h2>Levers</h2><span className="v3-muted">Profit after ads, ranked by what a realistic move is worth</span></div>
+    <div className="v3-hj-scroll"><table className="v3-home-table v3-hj-levers"><thead><tr><th>Lever</th><th className="r">Now</th><th className="r">Then</th><th>Realistic move</th><th className="r">Profit a month</th><th>Based on</th></tr></thead>
+      <tbody>{lv.map(l => (<tr key={l.metric_key}><td className="v3-home-act"><span className="v3-home-title-static">{l.name}</span><small className="v3-muted">{l.part}</small></td>
+        <td className="v3-home-num">{l.now_text || FMT_NONE}</td><td className="v3-home-num v3-why-exp">{l.then_text || FMT_NONE}</td><td>{l.move || FMT_NONE}</td>
+        <td className="v3-home-num">{l.worth_gbp != null ? v3Gbp(l.worth_gbp) : 'No figure'}</td><td>{l.basis ? <span className="v3-pill v3-pill-none">{l.basis}</span> : null}</td></tr>))}</tbody></table></div>
+  </section>);
+}
+
+function V3HomeParts() {
+  const P = v3HomeRead(useV3Rows('home-parts', V3_HOME_PARTS_Q));
+  const cov = useV3Rows(Array.isArray(P.v) || P.loading ? 'coverage-off' : 'anatomy-coverage', Array.isArray(P.v) || P.loading ? V3_NO_ROWS_Q : V3_COVERAGE_Q);
+  const [open, setOpen] = React.useState(null);
+  const [show, setShow] = React.useState('all');
+  const [sort, setSort] = React.useState('impact');
+  const ref = React.useRef(null);
+  React.useEffect(() => { const on = e => { setShow('all'); setOpen(e.detail); setTimeout(() => { const el = ref.current && ref.current.querySelector('[data-arm="' + String(e.detail).replace(/"/g, '') + '"]'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); };
+    window.addEventListener('v3-hj-part', on); return () => window.removeEventListener('v3-hj-part', on); }, []);
+  const full = Array.isArray(P.v);
+  const src = full ? P.v : (cov.rows || null);
+  const head = (<div className="v3-panel-head"><h2>Every part of the business</h2><span className="v3-muted">Each part reads its own window, shown under its measure</span></div>);
+  if (!src) return <section className="v3-panel" aria-label="Anatomy" aria-busy={!cov.err}>{head}{cov.err ? <V3LoadFailed what="The parts"/> : <div className="v3-panel-pad"><V3SkeletonRows n={6}/></div>}</section>;
+  let parts = src.filter(p => !p.hidden && !(Number(p.metrics) > 0 && Number(p.not_applicable) >= Number(p.metrics)));
+  const stateOf = p => p.state || (Number(p.measured) > 0 ? 'grey' : 'grey');
+  if (show !== 'all') parts = parts.filter(p => show === 'flag' ? (stateOf(p) === 'red' || stateOf(p) === 'amber') : show === 'good' ? stateOf(p) === 'green' : stateOf(p) === 'grey');
+  if (sort === 'impact' && full) parts = parts.slice().sort((a, b) => Math.abs(Number(b.impact_gbp) || 0) - Math.abs(Number(a.impact_gbp) || 0));
+  return (<section className="v3-panel v3-hj-parts" aria-label="Anatomy" ref={ref}>{head}
+    {full && <div className="v3-hj-chips"><div className="v3-seg" role="group" aria-label="Show">{[['all', 'All'], ['flag', 'Flagged'], ['good', 'Working'], ['none', 'Not measured']].map(c => <button key={c[0]} type="button" aria-pressed={show === c[0]} onClick={() => setShow(c[0])}>{c[1]}</button>)}</div>
+      <div className="v3-seg" role="group" aria-label="Order">{[['impact', 'Largest impact'], ['order', 'Business order']].map(c => <button key={c[0]} type="button" aria-pressed={sort === c[0]} onClick={() => setSort(c[0])}>{c[1]}</button>)}</div></div>}
+    <div className="v3-hj-scroll"><div className="v3-hj-ptable">
+      <div className="v3-hj-phead"><span>Part</span><span>Lead measure</span><span>Cause</span><span>Impact</span><span>Action</span></div>
+      {parts.length === 0 && <p className="v3-panel-note">Nothing to read yet.</p>}
+      {parts.map(p => { const S = V3_PART_STATE[stateOf(p)] || V3_PART_STATE.grey, l = p.lead, isOpen = open === p.arm, ta = p.top_action;
+        const cause = Array.isArray(p.path) && p.path.length ? p.path[p.path.length - 1].k : (p.explained ? 'Explained' : '');
+        return (<React.Fragment key={p.arm}>
+          <button type="button" className="v3-hj-prow" data-arm={p.arm} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : p.arm)}>
+            <span className="c1"><b>{p.arm}</b><span>{(full || !(Number(p.measured) > 0)) && <span className={'v3-pill ' + V3_PILL_KIND[S[1]]}>{S[0]}</span>}{p.new_this_week && <span className="v3-pill v3-pill-line">New</span>}</span>
+              {full && p.score != null && Number(p.score) < 3 && <span className="v3-muted">{p.score} of 3</span>}{p.first_flagged && <span className="v3-muted">since {v3Day(String(p.first_flagged).slice(0, 10))}</span>}</span>
+            <span className="c2">{l ? <><span>{l.name}</span>{l.d0 && l.d1 && <span className="v3-muted">{v3DateSpan(String(l.d0).slice(0, 10), String(l.d1).slice(0, 10))}</span>}<span className="f">{l.value_text || FMT_NONE}</span>
+              {l.expected_text && <span className="v3-muted">{l.comparison || 'against'} <span className="f">{l.expected_text}</span></span>}</>
+              : <span className="v3-muted">{Number(p.measured) > 0 ? fmtCount(p.measured) + ' of ' + fmtCount(p.metrics) + ' measured' : ''}</span>}</span>
+            <span className="c3">{cause || <span className="v3-muted">{full ? 'No cause found yet' : ''}</span>}</span>
+            <span className="c4">{p.impact_gbp != null ? <><span className="v3-muted">{p.impact_when || ''}</span><span className="f">{v3Gbp(Math.abs(Number(p.impact_gbp)))}</span></> : <span className="v3-muted">No figure</span>}</span>
+            <span className="c5">{ta ? <><span>{ta.title}</span><span className="v3-muted">{ta.gbp != null ? v3Gbp(ta.gbp) + ' ' + v3PerWords(ta.per) : ta.status || ''}</span></> : <span className="v3-muted">{Number(p.open_actions) > 0 ? fmtCount(p.open_actions) + ' open' : 'None open'}</span>}</span>
+          </button>
+          {isOpen && <div className="v3-hj-pdetail">
+            {Array.isArray(p.path) && p.path.length > 0 && <div><span className="v3-db-lab">Path to the cause</span>{p.path.map((x, i) => <div className="kv" key={i}><span>{x.k}</span><span className="f">{x.v}</span></div>)}</div>}
+            {Array.isArray(p.causes_checked) && p.causes_checked.length > 0 && <div><span className="v3-db-lab">Causes checked</span>{p.causes_checked.map((x, i) => <div className="kv" key={i}><span>{x.k}</span><span>{x.v}</span></div>)}</div>}
+            <div><span className="v3-db-lab">Coverage</span>
+              {full && [['Measured', Number(p.measured) > 0 && !(Number(p.missing) > 0)], ['Explained', !!p.explained], ['Acted on', !!p.acted_on]].map(c => <div className="kv" key={c[0]}><span>{c[0]}</span><span className={'v3-pill ' + (c[1] ? 'v3-pill-good' : 'v3-pill-warn')}>{c[1] ? 'Yes' : 'No'}</span></div>)}
+              <span className="v3-muted">{fmtCount(p.metrics)} measures: {fmtCount(p.measured)} measured, {fmtCount(p.estimated || 0)} estimated, {fmtCount(p.missing || 0)} missing</span></div>
+            {Array.isArray(p.history) && p.history.length > 1 && l && (() => { const mx = Math.max(1e-9, ...p.history.map(h => Math.abs(Number(h.value) || 0)));
+              return <div><span className="v3-db-lab">{l.name}</span><div className="v3-hj-bars v3-hj-bars-a">{p.history.map((h, i) => <div key={i} title={v3Day(String(h.d).slice(0, 10)) + ': ' + h.value}><i className="now" style={{ height: Math.abs(Number(h.value) || 0) / mx * 100 + '%' }}/></div>)}</div></div>; })()}
+            <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo(p.page || 'actions')}>Open the page</button></div>
+          </div>}
+        </React.Fragment>); })}
+    </div></div>
+  </section>);
+}
+
+// Lessons: every graded call through the one scorer (fn_brand_results over vw_action_outcome), with the date each
+// open check reads back. "Rule it suggests" waits for a lesson rule table.
+function V3HomeLessons({ q, board }) {
+  const res = useV3Rows('brand-results', V3_RESULTS_Q);
+  const R = res.rows && res.rows[0], all = R && Array.isArray(R.rows) ? R.rows : [];
+  if (!all.length) return <V3HomeResults q={q} board={board}/>;
+  const graded = all.filter(r => !V3_RES_BEING.has(r.label)), n = k => graded.filter(r => k.indexOf(r.label) >= 0).length;
+  const Q = R && R.totals && R.totals.quarter && Number(R.totals.quarter.done) > 0 ? R.totals.quarter : null;
+  const pillOf = { good: 'v3-pill-good', bad: 'v3-pill-bad', '': 'v3-pill-none' };
+  return (<section className="v3-panel v3-home-results" aria-label="Lessons">
+    <div className="v3-panel-head"><h2>Graded calls</h2>
+      <span className="v3-muted"><span className="f">{fmtCount(graded.length)}</span> graded: <span className="f">{fmtCount(n(['worked', 'pointing']))}</span> worked, <span className="f">{fmtCount(n(['did_not_work']))}</span> missed, <span className="f">{fmtCount(n(['cant_tell', 'not_in_place']))}</span> too close to call</span>
+      <button type="button" className="v3-panel-link" onClick={() => window.__oiGo && window.__oiGo('results')}>View all</button></div>
+    {Q && <V3ResTally q={Q}/>}
+    <div className="v3-hj-scroll"><table className="v3-home-table v3-hj-lessons"><thead><tr><th>Call</th><th>Result</th><th>What happened</th><th>Since</th></tr></thead>
+      <tbody>{all.slice(0, 6).map(r => { const lab = v3ResChip(r); return (<tr key={r.external_id}><td className="v3-home-act"><span className="v3-home-title-static">{v3MoveShort(r)}</span></td>
+        <td><span className={'v3-pill ' + pillOf[lab.cls || '']}>{lab.label}</span></td>
+        <td>{r.now ? v3ResNow(r.now) : r.reason ? v3ResNow(r.reason) : FMT_NONE}{r.label !== 'too_early' && r.measured_gbp != null ? ', ' + v3Gbp(r.measured_gbp) : ''}</td>
+        <td className="v3-muted">{r.done_on ? v3Day(String(r.done_on).slice(0, 10)) : FMT_NONE}</td></tr>); })}</tbody></table></div>
+  </section>);
+}
+
 function V3TodayLead() {
   const q = v3GoalSeed(useV3Rows('today-goal', V3_TODAY_GOAL_Q));
   const board = useV3Board();
   const gc = useV3GoalCheck();
   const d = (typeof window !== 'undefined' && window.GRETA_HEADLINE) || {};
-  return (<div className="v3-home">
+  return (<div className="v3-home v3-hj">
     <V3MorningAlerts/>
     <V3SetupChecklist/>
-    {/* 7 Dec: the goal, the actions, then the measures behind plan with the action against each. Yesterday and last week
-        are on Weekly review and Profit & sales; the profit table and what moved profit are on Profit & sales; every
-        measure and the channel table open from Causes */}
-    <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>
-    {/* 7 Dec: each period against the one before and last year, then the actions, then how the numbers connect */}
-    <V3HomePeriods q={q}/>
-    <V3HomeActions q={q} board={board}/>
-    {/* 11 Nov: the tracking check sits straight under the actions it affects; it had slipped to the foot of the page */}
-    <V3FixFirst kick="Fix this as well"/>
+    <V3FixFirst kick="Fix this first"/>
+    <V3HomeWhat/>
+    <div className="v3-hj-eyebrow">So what</div>
+    <V3HomeFindings board={board}/>
     <V3NumbersConnect/>
-    <V3HomeCauses board={board}/>
     <V3BusinessState part="signs"/>
-    <V3HomeResults q={q} board={board}/>
+    <div className="v3-hj-eyebrow">Now what</div>
+    <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>
+    <V3HomeThisWeek q={q} board={board}/>
+    <V3HomeRunning board={board}/>
+    <div className="v3-hj-eyebrow">Anatomy</div>
+    <V3HomeLevers/>
+    <V3HomeParts/>
+    <div className="v3-hj-eyebrow">Lessons</div>
+    <V3HomeLessons q={q} board={board}/>
   </div>);
 }
 // ── Where every number comes from (UX brief Phase 2, 1111) ──────────────────────────────────────────────────
@@ -32037,7 +32739,8 @@ function V3App({ dest, go, children, start, periodCtl }) {
         <header className="v3-page-head">
           <div className="v3-page-head-row">
             <h1 className="v3-page-title">{d.label}</h1>
-            {dest === 'today' && <V3HomeUpdated/>}
+            {dest === 'today' && <V3HomeFresh/>}
+            {dest === 'today' && periodCtl}
             {/* 2 Nov: Ask lives in Today's agent lead (V3AgentLead) */}
             {V3_PERIOD_PAGES.indexOf(dest) >= 0 && !fixedPeriod ? periodCtl : null}
             {dest === 'review' && <div id="v3-page-control"/>}
@@ -32085,7 +32788,12 @@ function App(){
   const [period, setPeriod] = useState('30d');
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
+  const [cmp, setCmp] = useState('prev');
   const customActive = !!(rangeStart && rangeEnd && rangeStart <= rangeEnd);
+  // 8 Dec: one date choice for Home and the four period pages, kept per brand (V3DateBar reads and sets it)
+  const setDates = p => { if (p.period !== undefined) setPeriod(p.period); if (p.rangeStart !== undefined) setRangeStart(p.rangeStart); if (p.rangeEnd !== undefined) setRangeEnd(p.rangeEnd); if (p.cmp !== undefined) setCmp(p.cmp); };
+  v3DatesPublish({ period: customActive ? 'custom' : period, rangeStart: customActive ? rangeStart : '', rangeEnd: customActive ? rangeEnd : '', cmp }, setDates);
+  useV3DatesRestore(setDates);
   // Re-read the data bounds first: the live loader may have replaced D.shopify since the last
   // render (it fires frkl-data-updated, which re-renders App).
   refreshRealBounds();
@@ -32214,8 +32922,7 @@ function App(){
     return (
       <div>
         <V3App dest={v3dest} go={(d)=>{ setV3dest(d); track('page_view', { dest: d }, d); }} start={start}
-               periodCtl={<V3Period period={period} setPeriod={setPeriod} rangeStart={rangeStart} rangeEnd={rangeEnd}
-                                    setRangeStart={setRangeStart} setRangeEnd={setRangeEnd} customActive={customActive}/>}><V3Boundary where={'page:' + v3dest} resetKey={v3dest} label="This page">{page}</V3Boundary></V3App>
+               periodCtl={<V3DateBar mode={v3dest === 'today' ? 'home' : 'page'}/>}><V3Boundary where={'page:' + v3dest} resetKey={v3dest} label="This page">{page}</V3Boundary></V3App>
         <ToastHost/>
         <CommandMenu/>
         <EvidenceDrawer/>
