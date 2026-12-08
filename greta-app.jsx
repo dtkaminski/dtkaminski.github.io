@@ -21723,13 +21723,13 @@ function V3HomeFindings({ board }) {
   const parts = P.v.filter(p => !p.hidden);
   const bad = parts.filter(p => (p.state === 'red' || p.state === 'amber') && p.lead).sort((a, b) => Math.abs(Number(b.impact_gbp) || 0) - Math.abs(Number(a.impact_gbp) || 0)).slice(0, 3);
   const M = (L && L.metrics) || {};
-  const good = Object.keys(M).map(k => M[k]).filter(e => e && e.scope_kind === 'brand' && e.light === 'green' && e.label && e.value_text && e.expected_text).slice(0, 3);
+  const good = Object.keys(M).map(k => M[k]).filter(e => e && e.scope_kind === 'brand' && e.light === 'green' && e.label && !/^CMd/.test(e.label) && e.value_text && e.expected_text).slice(0, 3);
   return (<section className="v3-panel v3-hj-findings" aria-label="Findings">
     <div className="v3-panel-head"><h2>Findings</h2><span className="v3-muted">Largest first, {v3L30(true)}</span></div>
     {bad.length === 0 ? <p className="v3-panel-note">{parts.some(p => p.metrics > 0) ? 'No part is behind its line.' : 'Nothing to read yet.'}</p>
       : bad.map(p => { const S = V3_PART_STATE[p.state] || V3_PART_STATE.grey, l = p.lead; return (<div className="v3-hj-finding" key={p.arm}>
         <div className="p"><b>{p.arm}</b><span className={'v3-pill ' + V3_PILL_KIND[S[1]]}>{S[0]}</span></div>
-        <span className="t">{l.name}{l.expected_text ? ' against ' + l.expected_text + (l.comparison ? ', ' + l.comparison : '') : ''}{l.d0 && l.d1 ? ', ' + v3DateSpan(String(l.d0).slice(0, 10), String(l.d1).slice(0, 10)) : ''}</span>
+        <span className="t">{l.name}{l.expected_text ? ' against ' + (l.comparison ? String(l.comparison).toLowerCase() + ' ' : '') + l.expected_text : ''}{l.d0 && l.d1 ? ', ' + v3DateSpan(String(l.d0).slice(0, 10), String(l.d1).slice(0, 10)) : ''}</span>
         <span className="f">{l.value_text || FMT_NONE}</span>
         <div className="i">{p.impact_gbp != null ? <span className="f">{v3Gbp(Math.abs(Number(p.impact_gbp)))}</span> : <span className="v3-muted">No figure</span>}<span className="v3-muted">{p.impact_when || ''}</span></div>
         <button type="button" className="v3-btn v3-btn-q" onClick={() => v3HomeGoPart(p.arm)}>Cause</button></div>); })}
@@ -21909,11 +21909,12 @@ function V3HomeParts() {
       <div className="v3-hj-phead"><span>Part</span><span>Lead measure</span><span>Cause</span><span>Impact</span><span>Action</span></div>
       {parts.length === 0 && <p className="v3-panel-note">Nothing to read yet.</p>}
       {parts.map(p => { const S = V3_PART_STATE[stateOf(p)] || V3_PART_STATE.grey, l = p.lead, isOpen = open === p.arm, ta = p.top_action;
-        const cause = Array.isArray(p.path) && p.path.length ? p.path[p.path.length - 1].k : (p.explained ? 'Explained' : '');
+        const pth = Array.isArray(p.path) ? p.path.filter(x => x && x.k !== 'Cause') : [];
+        const cause = pth.length ? pth[pth.length - 1].k : (p.explained ? 'Explained' : '');
         return (<React.Fragment key={p.arm}>
           <button type="button" className="v3-hj-prow" data-arm={p.arm} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : p.arm)}>
             <span className="c1"><b>{p.arm}</b><span>{(full || !(Number(p.measured) > 0)) && <span className={'v3-pill ' + V3_PILL_KIND[S[1]]}>{S[0]}</span>}{p.new_this_week && <span className="v3-pill v3-pill-line">New</span>}</span>
-              {full && p.score != null && Number(p.score) < 3 && <span className="v3-muted">{p.score} of 3</span>}{p.first_flagged && <span className="v3-muted">since {v3Day(String(p.first_flagged).slice(0, 10))}</span>}</span>
+              {full && p.score != null && Number(p.score) < 3 && <span className="v3-muted">{p.score} of 3</span>}{p.first_flagged && p.first_flagged_known !== false && <span className="v3-muted">since {v3Day(String(p.first_flagged).slice(0, 10))}</span>}</span>
             <span className="c2">{l ? <><span>{l.name}</span>{l.d0 && l.d1 && <span className="v3-muted">{v3DateSpan(String(l.d0).slice(0, 10), String(l.d1).slice(0, 10))}</span>}<span className="f">{l.value_text || FMT_NONE}</span>
               {l.expected_text && <span className="v3-muted">{l.comparison || 'against'} <span className="f">{l.expected_text}</span></span>}</>
               : <span className="v3-muted">{Number(p.measured) > 0 ? fmtCount(p.measured) + ' of ' + fmtCount(p.metrics) + ' measured' : ''}</span>}</span>
