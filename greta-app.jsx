@@ -14226,6 +14226,11 @@ function GP_PlanBreakdown({ d }) {
     : <>No goal set, so this carries your recent ad spend, about <b>{v3About(inp.base_monthly_spend)}</b> a month, through the quarter, spread toward the months where it buys most.</>;
 
   const td = d.to_date;
+  // 1370: other marketing has its own column. The quarter's figure is the plan's; the customer rows cover the days left,
+  // so their row carries what is left of it: the quarter's profit after ads less the days gone and the two rows above
+  const omQ = Number(b.other_marketing) >= 1 ? Number(b.other_marketing) : 0;
+  const omLeftRaw = omQ ? (td ? Number(td.cam) || 0 : 0) + Number(b.returning_profit) + Number(b.new_profit_after_ads) - Number(d.cam_target) : 0;
+  const omLeft = omQ && isFinite(omLeftRaw) && omLeftRaw >= 1 && omLeftRaw <= omQ + 2 ? omLeftRaw : null;
   return (<div className="gp-plan">
     {td && Number(td.spend) + Number(td.sales) > 0 && (<p className="gp-plan-say">So far this quarter, to {v3Day(String(td.to))}: <b>{GP_gbp(td.sales)}</b> of sales and <b>{GP_gbp(td.spend)}</b> of ads, keeping {GP_gbp(td.cam)} after ads. The plan below adds the days left to that.</p>)}
     {flags.length > 0 && (<ul className="gp-plan-flags" aria-label="What to bear in mind">
@@ -14235,14 +14240,13 @@ function GP_PlanBreakdown({ d }) {
     <section className="gp-plan-sec">
       <h3 className="gp-plan-h">Where the {GP_gbp(d.revenue_target)} comes from</h3>
       <table className="gp-plan-tbl">
-        <thead><tr><th scope="col"/><th scope="col">Sales</th><th scope="col">Profit before ads</th><th scope="col">Ads</th><th scope="col">Profit after ads</th></tr></thead>
+        <thead><tr><th scope="col"/><th scope="col">Sales</th><th scope="col">Profit before ads</th><th scope="col">Ads</th>{omQ > 0 && <th scope="col">Other marketing</th>}<th scope="col">Profit after ads</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Returning customers</th><td>{GP_gbp(b.returning_sales)}</td><td>{GP_gbp(b.returning_profit)}</td><td>—</td><td>{GP_gbp(b.returning_profit)}</td></tr>
-          <tr><th scope="row">New customers</th><td>{GP_gbp(b.new_sales)}</td><td>{GP_gbp(b.new_profit_before_ads)}</td><td>−{GP_gbp(b.ads)}</td>
+          <tr><th scope="row">Returning customers</th><td>{GP_gbp(b.returning_sales)}</td><td>{GP_gbp(b.returning_profit)}</td><td>—</td>{omQ > 0 && <td>—</td>}<td>{GP_gbp(b.returning_profit)}</td></tr>
+          <tr><th scope="row">New customers</th><td>{GP_gbp(b.new_sales)}</td><td>{GP_gbp(b.new_profit_before_ads)}</td><td>−{GP_gbp(b.ads)}</td>{omQ > 0 && <td>—</td>}
             <td className={newPays ? 'gp-pos' : 'gp-neg'}>{GP_gbp(b.new_profit_after_ads)}</td></tr>
-          {/* 1370: the plan takes other marketing costs off profit after ads; its own row, so the last column adds up */}
-          {Number(b.other_marketing) >= 1 && (<tr><th scope="row">Other marketing</th><td>—</td><td>—</td><td>—</td><td>−{GP_gbp(b.other_marketing)}</td></tr>)}
-          <tr className="gp-plan-total"><th scope="row">The quarter</th><td>{GP_gbp(d.revenue_target)}</td><td>{GP_gbp(d.product_cm_target)}</td><td>−{GP_gbp(d.spend_cap)}</td><td>{GP_gbp(d.cam_target)}</td></tr>
+          {omLeft != null && (<tr><th scope="row">Other marketing</th><td>—</td><td>—</td><td>—</td><td>−{GP_gbp(omLeft)}</td><td>−{GP_gbp(omLeft)}</td></tr>)}
+          <tr className="gp-plan-total"><th scope="row">The quarter</th><td>{GP_gbp(d.revenue_target)}</td><td>{GP_gbp(d.product_cm_target)}</td><td>−{GP_gbp(d.spend_cap)}</td>{omQ > 0 && <td>−{GP_gbp(omQ)}</td>}<td>{GP_gbp(d.cam_target)}</td></tr>
         </tbody>
       </table>
       <p className="gp-plan-say">{retShare != null ? 'Returning customers bring ' + fmtPctN(retShare) + ' of the sales and ' + GP_gbp(b.returning_profit) + ' of profit at no ad cost. ' : ''}
