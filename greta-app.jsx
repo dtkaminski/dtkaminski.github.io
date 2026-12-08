@@ -21619,6 +21619,9 @@ function V3HomeWhat() {
   if (N && N.held && N.daysHeld != null && N.days != null && N.daysHeld < N.days) notes.push('The shop’s first day is ' + v3Day(H.first, true) + ', so ' + fmtCount(N.daysHeld) + ' of these ' + fmtCount(N.days) + ' days hold sales.');
   if (noColour) notes.push('One week against the week before is mostly noise, so the changes carry no colour.');
   if (basis && opts[basis].miss && basis !== 'typical') notes.push(opts[basis].miss + '.');
+  const PL = plan.row && plan.row.plan;
+  if (basis === 'plan' && PL && PL.sales_as_confirmed != null && PL.sales != null && Math.round(PL.sales_as_confirmed) !== Math.round(PL.sales))
+    notes.push('Plan sales include shipping, as the figures here do. The plan as confirmed is ' + v3Gbp(PL.sales_as_confirmed) + ', the figure on Goal.');
   if (H.D.period === '12m' && !H.custom && basis === 'ly') notes.push('For 12 months, last year and the period before are the same days.');
   // chart: this period's bars against the comparison's; a target has no day-by-day split, so an earlier period stands in for shape
   const serKey = basis && H.series && H.series[basis] && H.series[basis].length ? basis : ['lyw', 'ly', 'prev'].find(k => H.series && H.series[k] && H.series[k].length && H[k] && H[k].held) || null;
@@ -21790,19 +21793,30 @@ function V3HomeBudget({ own }) {
   const plan = useV3HomePlan(H, true);
   const bd = plan.row && plan.row.budget_decision;
   const key = (v3DatesKey() || 'v3-dates:x') + ':budget';
-  const [pick, setPick] = React.useState(() => { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } });
+  // the choice is saved for the brand (1378); this browser's copy stands in until that function is there
+  const [local, setLocal] = React.useState(undefined);
+  const [err, setErr] = React.useState('');
   if (!bd || !bd.show) return null;
-  const save = v => { setPick(v); try { if (v) localStorage.setItem(key, v); else localStorage.removeItem(key); } catch (e) {} };
+  const kept = (() => { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } })();
+  const pick = local !== undefined ? local : ('choice' in bd ? (bd.choice || '') : kept);
+  const save = async v => { const was = pick; setLocal(v); setErr('');
+    try { if (v) localStorage.setItem(key, v); else localStorage.removeItem(key); } catch (e) {}
+    const sb = window.FRKL_LIVE && window.FRKL_LIVE.sb, b = window.FRKL_LIVE && window.FRKL_LIVE.brandId;
+    if (!sb || !b) return;
+    const q = await sb.rpc('fn_home_budget_decide', { p_brand: b, p_choice: v || null });
+    if (q && q.error) { if (/PGRST202|42883|not find the function/i.test(String(q.error.code) + ' ' + String(q.error.message))) return;
+      setLocal(was); setErr(q.error.code === '42501' ? 'Only an owner, admin or member can decide this.' : (q.error.message || 'Could not save. Try again.')); return; }
+    v3QRefresh(['home-plan:' + H.a + ':' + H.e]); };
   const words = { rework: 'Reworking the plan', test: 'Testing after Christmas', keep: 'Keeping the plan' };
   const row = (<div className="v3-hj-week">
     <div className="l"><span className="n"/><div className="b">
       <div className="h"><b>Ad budget</b><span className="v3-muted">Plan and forecast</span></div>
       <dl className="v3-hj-prep"><div><dt>Next new customer costs</dt><dd className="f">{bd.plan_cac != null ? fmtMoney(bd.plan_cac) : FMT_NONE}</dd></div>
         <div><dt>A first order keeps</dt><dd className="f">{bd.first_order_keeps != null ? fmtMoney(bd.first_order_keeps, 2) : FMT_NONE}</dd></div></dl>
-      {bd.basis && <span className="w">{bd.basis}</span>}</div></div>
+      {bd.basis && <span className="w">{bd.basis}</span>}{err && <span className="w v3-down" role="alert">{err}</span>}</div></div>
     <div className="r">{!pick ? <div className="v3-hj-btns"><button type="button" className="v3-btn" onClick={() => { save('rework'); window.__oiGo && window.__oiGo('goal'); }}>Rework the plan</button>
       <button type="button" className="v3-btn" onClick={() => save('test')}>Test after Christmas</button><button type="button" className="v3-btn v3-btn-q" onClick={() => save('keep')}>Keep the plan</button></div>
-      : <div className="v3-hj-btns"><span className="v3-pill v3-pill-none">{words[pick] || pick}</span><button type="button" className="v3-btn v3-btn-q" onClick={() => save('')}>Undo</button></div>}</div>
+      : <div className="v3-hj-btns"><span className="v3-pill v3-pill-none">{words[pick] || pick}</span>{bd.decided_on && local === undefined && <span className="v3-muted">{v3Day(String(bd.decided_on).slice(0, 10))}</span>}<button type="button" className="v3-btn v3-btn-q" onClick={() => save('')}>Undo</button></div>}</div>
   </div>);
   // before 1374 the actions table stands in for This week, so the decision sits in a panel of its own
   return own ? <section className="v3-panel" aria-label="Ad budget">{row}</section> : row;
