@@ -3679,7 +3679,20 @@ function V3VisitsKPI({ fallback }) {
 // table leaves out orders refunded in full, so this page read 9,053 beside Home's 9,194 (7 Dec eval).
 const V3_LADDER_ORD_Q = (sb, b) => sb.from('v_tenant_shopify_daily_agg')
   .select('day,order_count,refunded_in_full').eq('brand_id', b).gte('day', v3IsoAdd(new Date().toISOString().slice(0, 10), -400)).order('day', { ascending: true }).limit(1000);
-function v3ProfitWindows(rows, keptShare, fallback, len, end, k, other) {
+// 1371: profit after ads for the same windows from the money chain (fn_profit_windows), the basis the tiles, Home's
+// period table, the plan and the goal count on. The page worked each earlier period out itself (sales at the period's
+// own margin, less ads): Halden's 30 days before read £72,423 here and £76,191 everywhere else (7 Dec).
+const v3ProfitWinQ = (len, end, own) => (sb, b) => {
+  const y = v3IsoAdd(new Date().toISOString().slice(0, 10), -1), last = end && end < y ? end : y, ws = [];
+  for (let i = 0; i < 13; i++) { const e = v3IsoAdd(last, -len * i); ws.push({ a: v3IsoAdd(e, -(len - 1)), e }); }
+  // a picked period asks for itself and the same number of days before it too
+  if (own && own.start && own.end) { ws.push({ a: own.start, e: own.end }); ws.push({ a: v3IsoAdd(own.start, -own.len), e: v3IsoAdd(own.start, -1) }); }
+  // anything but a list of windows counts as a failed read, so the page keeps its own working
+  return sb.rpc('fn_profit_windows', { p_brand: b, p_windows: ws }).then(r => (r && !r.error && !Array.isArray(r.data) ? { data: null, error: { message: 'no windows' } } : r));
+};
+// chain: the read above. Loaded: each window takes the chain's figure, or none where the chain has none. Still
+// loading: none yet. Failed (the function is not there): the page's own working, as before.
+function v3ProfitWindows(rows, keptShare, fallback, len, end, k, other, chain) {
   if (!rows || !(len > 0)) return null;
   const today = new Date().toISOString().slice(0, 10), byDay = {};
   rows.forEach(r => { const d = String(r.day).slice(0, 10); if (d < today) byDay[d] = r; });
@@ -3693,7 +3706,9 @@ function v3ProfitWindows(rows, keptShare, fallback, len, end, k, other) {
     for (let d = 0; d < len; d++) { const r = byDay[v3IsoAdd(a, d)]; if (r) { sl += Number(r.net_sales) || 0; sp += Number(r.paid_spend) || 0; n++; } }
     if (n < len * 0.8) break;
     const own = keptShare ? keptShare(a, e) : null, m = own != null ? own : fallback, sales = sl * (k || 1);
-    out.unshift({ s: a, e, sales, spend: sp, kept: m != null ? sales * m - sp - (other || 0) : null, label: v3Day(e) });
+    let kept = m != null ? sales * m - sp - (other || 0) : null;
+    if (chain && !chain.err) { const c = chain.rows ? chain.by[a + '|' + e] : null; kept = c && c.profit_after_ads != null ? Number(c.profit_after_ads) : null; }
+    out.unshift({ s: a, e, sales, spend: sp, kept, label: v3Day(e) });
   }
   return out.length ? out : null;
 }
@@ -3760,6 +3775,16 @@ function V3ProfitLead({ view, costsVerified }) {
   const hq = useV3Rows('sign-history', V3_SIGN_HIST_Q);
   const [drv, setDrv] = React.useState(null);
   const onFig = !view || view.onFig;
+  const winLen = onFig ? 30 : v3WindowStep(view.len), winEnd = onFig ? v3L30End() : view.end;
+  const winQ = useV3Rows('profit-windows|' + winLen + '|' + (winEnd || '') + '|' + (onFig ? '' : view.start), v3ProfitWinQ(winLen, winEnd, onFig ? null : view));
+  const winChain = React.useMemo(() => { const by = {}; (winQ.rows || []).forEach(r => { by[String(r.d0).slice(0, 10) + '|' + String(r.d1).slice(0, 10)] = r; }); return { rows: winQ.rows, err: winQ.err, by }; }, [winQ.rows, winQ.err]);
+  // A picked period is on the chain only when the chain holds the period itself (it ends before today and its costs
+  // are entered); otherwise the whole view keeps the page's own working, so its periods stay like for like.
+  const winOwn = !onFig && winQ.rows ? winChain.by[view.start + '|' + view.end] : null, winPri = !onFig && winQ.rows ? winChain.by[v3IsoAdd(view.start, -view.len) + '|' + v3IsoAdd(view.start, -1)] : null;
+  const winOn = winQ.err ? 'page' : !winQ.rows ? 'wait' : onFig || (winOwn && winOwn.profit_after_ads != null) ? 'chain' : 'page';
+  const vContrib = onFig ? null : winOn === 'chain' ? Number(winOwn.profit_after_ads) : winOn === 'wait' ? null : view.contrib;
+  const vPContrib = onFig ? null : winOn === 'chain' ? (winPri && winPri.profit_after_ads != null ? Number(winPri.profit_after_ads) : null) : winOn === 'wait' ? null : view.pContrib;
+  const vOmc = !onFig && winOn === 'chain' ? Number(winOwn.other_marketing) || 0 : 0;
   const sales = H && H.net_revenue_30d != null ? Number(H.net_revenue_30d) : null;
   const spend = H && H.paid_spend_30d != null ? Number(H.paid_spend_30d) : null;
   // 1109: profit before ads is registered (anatomy cm2); the headline holds a copy of it until the registry loads
@@ -3877,10 +3902,10 @@ function V3ProfitLead({ view, costsVerified }) {
   const wholePeriod = onFig || len === view.len;
   const dk = onFig ? (v3DeliveryK(v3SumBetween(lad.rows, 'day', 'net_sales')) || 1) : 1;
   const wins = (() => {
-    const w = v3ProfitWindows(lad.rows, view && view.keptShare, onFig ? cmr : view.gm, len, onFig ? v3L30End() : view.end, dk, onFig ? other : 0);   // the registered 30 days end on the window's own day
+    const w = v3ProfitWindows(lad.rows, view && view.keptShare, onFig ? cmr : view.gm, len, onFig ? v3L30End() : view.end, dk, onFig ? other : 0, winOn === 'page' ? null : winChain);   // the registered 30 days end on the window's own day
     if (!w) return null;
     const l = w[w.length - 1];
-    if (wholePeriod) { if (onFig) { l.sales = sales; l.spend = spend; if (kept != null) l.kept = kept; } else { l.sales = view.rev; l.spend = view.paid; if (view.contrib != null) l.kept = view.contrib; } }
+    if (wholePeriod) { if (onFig) { l.sales = sales; l.spend = spend; if (kept != null) l.kept = kept; } else { l.sales = view.rev; l.spend = view.paid; if (vContrib != null) l.kept = vContrib; } }
     return w;
   })();
   const ohRef = onFig ? oh30 : (view.ohWin != null ? view.ohWin * (len / view.len) : null);
@@ -3922,16 +3947,17 @@ function V3ProfitLead({ view, costsVerified }) {
   const mvWk = n => (n === 1 ? 'a sale week' : fmtCount(n) + ' sale weeks');
 
   // The profit lines: the registered 30 days, or the picked period worked out from its own sales and spend.
-  const pl = onFig ? chain : (view.contrib == null ? [] : [
+  const pl = onFig ? chain : (vContrib == null ? [] : [
     { k: 'Sales', v: view.rev, kind: 'in' },
-    { k: 'Products and delivery', v: -(view.rev - view.contrib - view.paid), kind: 'out' },
+    { k: 'Products and delivery', v: -(view.rev - vContrib - view.paid - vOmc), kind: 'out' },
+    ...(vOmc >= 1 ? [{ k: 'Other marketing', v: -vOmc, kind: 'out' }] : []),
     { k: 'Ad spend', v: -view.paid, kind: 'out', ads: true },
-    { k: 'Profit after ads', v: view.contrib, kind: 'sub' },
-    ...(view.ohWin != null ? [{ k: 'Running costs', v: -view.ohWin, kind: 'out' }, { k: 'Profit after running costs', v: view.contrib - view.ohWin, kind: 'total' }] : []),
+    { k: 'Profit after ads', v: vContrib, kind: 'sub' },
+    ...(view.ohWin != null ? [{ k: 'Running costs', v: -view.ohWin, kind: 'out' }, { k: 'Profit after running costs', v: vContrib - view.ohWin, kind: 'total' }] : []),
   ]);
   const plSales = onFig ? sales : view.rev;
   const plEst = onFig ? chain.map(r => ({ r, s: v3Source(r.fig) })).filter(x => x.s && x.s.state === 'estimated') : [];
-  const plEstWords = !onFig ? 'Worked out from this period’s sales and spend at your usual margin.' : plEst.length ? 'Estimated: ' + v3AndList(plEst.map(x => x.r.k.toLowerCase())) + (plEst[0].s.needs ? '. ' + plEst[0].s.needs : '') : null;
+  const plEstWords = !onFig ? (winOn === 'chain' ? null : 'Worked out from this period’s sales and spend at your usual margin.') : plEst.length ? 'Estimated: ' + v3AndList(plEst.map(x => x.r.k.toLowerCase())) + (plEst[0].s.needs ? '. ' + plEst[0].s.needs : '') : null;
   const plClass = r => r.kind === 'in' ? 'sales' : r.ads ? 'ads' : r.kind === 'out' ? 'cost' : r.v < 0 ? 'loss' : 'kept';
   const cacF = v3Fig('cac_30d', figQ.rows);
   const periodWords = onFig ? v3L30() : view.label;
@@ -3981,7 +4007,7 @@ function V3ProfitLead({ view, costsVerified }) {
         <div className="v3-home-tiles">
           {tile('Sales', view.rev, view.pRev, true, pts('sales'))}
           {tile('Ad spend', view.paid, view.pPaid, null, pts('spend'))}
-          {tile('Profit after ads', view.contrib, view.pContrib, true, pts('kept'))}
+          {tile('Profit after ads', vContrib, vPContrib, true, pts('kept'))}
           {tile('Sales per £1 of ads', view.mer, view.pMer, true, (wins || []).map(w => w.spend > 0 ? w.sales / w.spend : null), money2)}
         </div></div>}
       {onFig && signs.length > 0 && <div className="v3-home-group" style={{ '--n': signs.length }}>
