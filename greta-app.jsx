@@ -21711,12 +21711,69 @@ function V3HomeFresh() {
 // 1376). Where one is not there yet the panel Home had before stands in, so nothing is dropped.
 const v3One = name => (sb, b) => sb.rpc(name, { p_brand: b }).then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
 const V3_HOME_PARTS_Q = v3One('fn_home_parts'), V3_HOME_BOARD_Q = v3One('fn_home_board'), V3_HOME_RUNNING_Q = v3One('fn_home_running');
+const V3_HOME_DX_Q = v3One('fn_home_diagnosis');
 const v3HomeRead = q => ({ v: q.rows && q.rows[0] ? q.rows[0] : null, missing: !!q.err, loading: !q.rows && !q.err, retry: q.retry });
 const V3_PART_STATE = { red: ['Hitting profit', 'bad'], amber: ['Watch', 'warn'], green: ['Working', 'good'], grey: ['Not measured', 'neutral'] };
 const v3PerWords = p => (p === 'once' ? 'once' : p === 'week' ? 'a week' : p === 'quarter' ? 'a quarter' : p === 'year' ? 'a year' : 'a month');
 const v3Fri = (weeks) => { let d = new Date().toISOString().slice(0, 10); while (v3Utc(d).getUTCDay() !== 5) d = v3IsoAdd(d, 1); return v3IsoAdd(d, 7 * weeks); };
 const v3FirstMonJan = () => { const t = new Date(), y = t.getUTCFullYear() + (t.getUTCMonth() >= 6 ? 1 : 0); let d = y + '-01-02'; while (v3Utc(d).getUTCDay() !== 1) d = v3IsoAdd(d, 1); return d; };
 function v3HomeGoPart(arm) { try { window.dispatchEvent(new CustomEvent('v3-hj-part', { detail: arm })); } catch (e) {} }
+
+// Diagnosis (1389 to 1391): the brand read top-down in one order, then each finding with its cause and the rows
+// that answer it. fn_home_diagnosis returns the stored read; without it, or without a plan, the panel is not shown.
+const V3_DX_FRAME = { volume: ['Volume', 'warn'], efficiency: ['Efficiency', 'bad'], both: ['Volume and efficiency', 'bad'], none: ['None at the top', 'good'] };
+const V3_DX_MOTION = { acquisition: ['New customers', 'warn'], retention: ['Returning customers', 'warn'], both: ['New and returning', 'bad'], neither: ['On plan', 'good'] };
+const V3_DX_ROOM = { open: ['Open', 'good'], stepped: ['In steps', 'warn'], none: ['None', 'bad'], unknown: ['Not known', 'neutral'] };
+const V3_DX_TRUST = { ok: ['Good', 'good'], channels_weak: ['Channel credit weak', 'warn'], stale: ['Stale', 'bad'] };
+const V3_DX_NAME = { sales_behind: 'Sales', profit_behind: 'Profit after ads', new_customers_behind: 'Sales to new customers', returning_behind: 'Sales to returning customers',
+  spend_under_plan: 'Ad spend under plan', next_customer_too_dear: 'Cost of the next customer', trust_ga4_vs_orders: 'Google Analytics tracking',
+  trust_platform_vs_orders: 'Ad platform tracking', trust_untraced: 'Untraced new customers', trust_stale: 'Stale feed', trust_ads_suspect: 'Ad spend feed' };
+const V3_DX_CH = { channel_inefficient: 'under its target', channel_uncaptured: 'above target, under-spent', channel_over_plan: 'over its plan' };
+const V3_DX_LEVEL = { business: 'Business', customer: 'Customers', channel: 'Channel', trust: 'Data' };
+const V3_DX_CAUSE = { board_row: 'A row on the board', sale_window: 'A sale in the window' };
+const v3DxName = f => V3_DX_NAME[f.key] || (V3_DX_CH[f.key] ? String(f.said || '').split(':')[0] + ', ' + V3_DX_CH[f.key] : v3KeyWords(f.key));
+function V3HomeDiagnosis() {
+  const D = v3HomeRead(useV3Rows('home-diagnosis', V3_HOME_DX_Q));
+  const { L } = useV3Lights();
+  const [open, setOpen] = React.useState(null);
+  const [all, setAll] = React.useState(false);
+  if (D.loading) return <section className="v3-panel" aria-label="Diagnosis" aria-busy="true"><div className="v3-panel-head"><h2>Diagnosis</h2></div><div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
+  const d = D.v;
+  if (!d || d.state !== 'ok' || !Array.isArray(d.findings)) return null;
+  const M = (L && L.metrics) || {};
+  const causeOf = f => { const k = f.walk && f.walk.cause; return k ? (V3_DX_CAUSE[k] || (M[k] && M[k].label) || v3KeyWords(k)) : ''; };
+  const cells = [['Kind of gap', V3_DX_FRAME[d.frame]], ['Customers', V3_DX_MOTION[d.motion]], ['Room to spend', V3_DX_ROOM[d.room]], ['Data', V3_DX_TRUST[d.trust]]].filter(x => x[1]);
+  const fs = all ? d.findings : d.findings.slice(0, 5);
+  return (<section className="v3-panel v3-hj-dx" aria-label="Diagnosis">
+    <div className="v3-panel-head"><h2>Diagnosis</h2><span className="v3-muted">{d.from && d.to ? v3DateSpan(String(d.from).slice(0, 10), String(d.to).slice(0, 10)) + ', against the plan' : ''}</span></div>
+    <div className="v3-hj-dxstrip">{cells.map(x => <div key={x[0]}><span className="v3-db-lab">{x[0]}</span><span className={'v3-pill ' + V3_PILL_KIND[x[1][1]]}>{x[1][0]}</span></div>)}</div>
+    {d.said && <p className="v3-panel-note">{d.said}</p>}
+    <div className="v3-hj-scroll"><div className="v3-hj-ptable">
+      <div className="v3-hj-phead"><span>Finding</span><span>Behind plan</span><span>Cause</span><span>Rows that answer it</span></div>
+      {fs.map(f => { const id = f.key + '|' + (f.scope || ''), isOpen = open === id, rows = Array.isArray(f.rows) ? f.rows : [], top = rows[0], sum = Number(f.rows_gbp) || 0, cz = causeOf(f);
+        const why = f.walk && Array.isArray(f.walk.why) ? f.walk.why : [];
+        return (<React.Fragment key={id}>
+          <button type="button" className="v3-hj-prow" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : id)}>
+            <span><b>{v3DxName(f)}</b><span className="v3-muted">{V3_DX_LEVEL[f.level] || ''}</span></span>
+            <span className="c4">{f.gbp != null ? <span className="f">{v3Gbp(Math.abs(Number(f.gbp)))}</span> : <span className="v3-muted">No figure</span>}</span>
+            <span>{cz || <span className="v3-muted">{f.level === 'channel' || f.level === 'trust' ? '' : 'No cause found yet'}</span>}</span>
+            <span>{top ? <><span>{top.title || v3KeyWords(top.external_id)}</span><span className="v3-muted">{rows.length > 1 ? fmtCount(rows.length) + ' rows' : '1 row'}{sum > 0 ? ', ' : ''}{sum > 0 && <span className="f">{v3Gbp(sum)}</span>}{sum > 0 ? ' a month' : ''}</span></>
+              : <span className="v3-pill v3-pill-warn">No row</span>}</span>
+          </button>
+          {isOpen && <div className="v3-hj-pdetail">
+            <div><span className="v3-db-lab">Finding</span><span>{f.said}</span>{f.look_at && <><span className="v3-db-lab">First look</span><span>{f.look_at}</span></>}</div>
+            {why.length > 0 && <div><span className="v3-db-lab">Path to the cause</span>{why.map((w, i) => <span key={i}>{w}</span>)}</div>}
+            <div><span className="v3-db-lab">Rows that answer it</span>
+              {rows.length === 0 && <span>{(f.no_row && f.no_row.said) || 'None open'}</span>}
+              {rows.map(r => <div className="kv" key={r.external_id}><span>{r.does || ''}</span>
+                <button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, r.external_id)}>{r.title || v3KeyWords(r.external_id)}</button>
+                {r.gbp != null && Number(r.gbp) > 0 && <span className="v3-muted"><span className="f">{v3Gbp(r.gbp)}</span> a month</span>}</div>)}</div>
+          </div>}
+        </React.Fragment>); })}
+    </div></div>
+    {d.findings.length > 5 && <div className="v3-panel-pad"><button type="button" className="v3-btn v3-btn-q" onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show all ' + fmtCount(d.findings.length)}</button></div>}
+  </section>);
+}
 
 function V3HomeFindings({ board }) {
   const P = v3HomeRead(useV3Rows('home-parts', V3_HOME_PARTS_Q));
@@ -21742,7 +21799,7 @@ function V3HomeFindings({ board }) {
 }
 
 // One decision of the week: Approve (who and by when, then saved), Change (two alternatives), Not now, Undo.
-function V3HomeWeekRow({ n, r, rule, because, onDone }) {
+function V3HomeWeekRow({ n, r, rule, because, answers, onDone }) {
   const [mode, setMode] = React.useState('open');   // open, confirm, change, closed
   const [who, setWho] = React.useState('You');
   const dues = [[v3Fri(0), 'Fri this week'], [v3Fri(1), 'Fri next week'], [v3FirstMonJan(), v3DowDay(v3FirstMonJan())]];
@@ -21767,6 +21824,7 @@ function V3HomeWeekRow({ n, r, rule, because, onDone }) {
     <div className="l"><span className="n">{n}</span><div className="b">
       <div className="h"><b>{title}</b>{r.part && <span className="v3-muted">{r.part}</span>}</div>
       {because && <span className="w">{because}</span>}
+      {answers && <span className="w">Answers: {answers}</span>}
       {r.after && !r.after.done && <span className="w">Starts after: {r.after.title || v3KeyWords(r.after.external_id)}</span>}
       {prep.length > 0 && <dl className="v3-hj-prep">{prep.map(x => <div key={x[0]}><dt>{x[0]}</dt><dd>{x[1]}</dd></div>)}</dl>}
       <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, ext)}>Root cause and test design</button></div>
@@ -21824,17 +21882,19 @@ function V3HomeBudget({ own }) {
 function V3HomeThisWeek({ q, board }) {
   const B = v3HomeRead(useV3Rows('home-board', V3_HOME_BOARD_Q));
   const R = v3HomeRead(useV3Rows('home-running', V3_HOME_RUNNING_Q));
+  const DX = v3HomeRead(useV3Rows('home-diagnosis', V3_HOME_DX_Q));
   const lights = useV3Lights();
   const [decided, setDecided] = React.useState(0);
   if (B.loading) return <section className="v3-panel" aria-label="This week" aria-busy="true"><div className="v3-panel-head"><h2>This week</h2></div><div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
   if (!B.v || !Array.isArray(B.v.rows)) return <><V3HomeActions q={q} board={board}/><V3HomeBudget own/></>;   // before 1374: the actions table, as today
   const rules = {}; ((R.v && R.v.open) || []).forEach(o => { rules[o.external_id] = o; });
+  const ans = {}; ((DX.v && Array.isArray(DX.v.board) && DX.v.board) || []).forEach(o => { if (o && o.answers && o.answers.said) ans[o.external_id] = V3_DX_CH[o.answers.finding] ? v3DxName({ key: o.answers.finding, said: o.answers.said }) : o.answers.said; });
   const rows = B.v.rows.filter(r => !r.taken_on && !r.small).slice(0, 3);
   return (<section className="v3-panel v3-hj-weeks" id="v3-queue" aria-label="This week">
     <div className="v3-panel-head"><h2>This week</h2><span className="v3-muted"><span className="f">{decided}</span> of {rows.length} decided</span>
       <button type="button" className="v3-panel-link" onClick={() => window.__oiNav && window.__oiNav('actions', 'queue')}>View all</button></div>
     {rows.length === 0 ? <p className="v3-panel-note">No decisions this week.</p>
-      : rows.map((r, i) => <V3HomeWeekRow key={r.external_id} n={i + 1} r={r} rule={rules[r.external_id]} because={v3RowBecause(lights.L, r.external_id)} onDone={() => setDecided(d => Math.min(rows.length, d + 1))}/>)}
+      : rows.map((r, i) => <V3HomeWeekRow key={r.external_id} n={i + 1} r={r} rule={rules[r.external_id]} because={v3RowBecause(lights.L, r.external_id)} answers={ans[r.external_id]} onDone={() => setDecided(d => Math.min(rows.length, d + 1))}/>)}
     <V3HomeBudget/>
   </section>);
 }
@@ -21984,6 +22044,7 @@ function V3TodayLead() {
     <V3FixFirst kick="Fix this first"/>
     <V3HomeWhat/>
     <div className="v3-hj-eyebrow">So what</div>
+    <V3HomeDiagnosis/>
     <V3HomeFindings board={board}/>
     <V3NumbersConnect/>
     <V3BusinessState part="signs"/>
