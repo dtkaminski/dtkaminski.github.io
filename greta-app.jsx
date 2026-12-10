@@ -21754,7 +21754,7 @@ function V3HomeDiagnosis() {
       <div className="v3-hj-phead"><span>Finding</span><span>Gap</span><span>Cause</span><span>Rows that answer it</span></div>
       {fs.map(f => { const id = f.key + '|' + (f.scope || ''), isOpen = open === id, rows = Array.isArray(f.rows) ? f.rows : [], top = rows[0], sum = Number(f.rows_gbp) || 0, cz = causeOf(f);
         const why = f.walk && Array.isArray(f.walk.why) ? f.walk.why : [];
-        const ex = f.explained || null, exTop = ex && Array.isArray(ex.causes) ? ex.causes.find(c => c.share != null) : null;
+        const ex = f.explained || null, exTop = ex && Array.isArray(ex.causes) ? ex.causes.find(c => c.share != null && c.basis === 'measured_link') : null;
         return (<React.Fragment key={id}>
           <button type="button" className="v3-hj-prow" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : id)}>
             <span><b>{v3DxName(f)}</b><span className="v3-muted">{f.level_label || V3_DX_LEVEL[f.level] || ''}</span></span>
@@ -21767,7 +21767,7 @@ function V3HomeDiagnosis() {
             <div><span className="v3-db-lab">Finding</span><span>{f.said}</span>{f.look_at && <><span className="v3-db-lab">First look</span><span>{f.look_at}</span></>}</div>
             {why.length > 0 && <div><span className="v3-db-lab">Path to the cause</span>{why.map((w, i) => <span key={i}>{w}</span>)}</div>}
             {ex && ex.said && <div><span className="v3-db-lab">Size of the cause</span><span>{ex.said}</span>
-              {Array.isArray(ex.causes) && ex.causes.filter(c => c.share != null).map(c => <div className="kv" key={c.key}><span>{c.label}</span><span className="f">{pct(c.share)}</span><span className="v3-muted">range <span className="f">{pct(c.share_lo)}</span> to <span className="f">{pct(c.share_hi)}</span></span></div>)}</div>}
+              {Array.isArray(ex.causes) && ex.causes.filter(c => c.share != null).map(c => <div className="kv" key={c.key}><span>{c.label}{c.basis === 'offset' ? ', held the gap back' : ''}</span><span className="f">{pct(c.share)}</span><span className="v3-muted">range <span className="f">{pct(c.share_lo)}</span> to <span className="f">{pct(c.share_hi)}</span></span></div>)}</div>}
             <div><span className="v3-db-lab">Rows that answer it</span>
               {rows.length === 0 && <span>{(f.no_row && f.no_row.said) || 'None open'}</span>}
               {rows.map(r => <div className="kv" key={r.external_id}><span>{r.does || ''}</span>
