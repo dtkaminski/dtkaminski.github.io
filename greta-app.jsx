@@ -21768,6 +21768,9 @@ function V3HomeDiagnosis() {
             {why.length > 0 && <div><span className="v3-db-lab">Path to the cause</span>{why.map((w, i) => <span key={i}>{w}</span>)}</div>}
             {ex && ex.said && <div><span className="v3-db-lab">Size of the cause</span><span>{ex.said}</span>
               {Array.isArray(ex.causes) && ex.causes.filter(c => c.share != null).map(c => <div className="kv" key={c.key}><span>{c.label}{c.basis === 'offset' ? ', held the gap back' : ''}</span><span className="f">{pct(c.share)}</span><span className="v3-muted">range <span className="f">{pct(c.share_lo)}</span> to <span className="f">{pct(c.share_hi)}</span></span></div>)}</div>}
+            {ex && Array.isArray(ex.causes) && ex.causes.some(c => c.tested) && <div><span className="v3-db-lab">Finished results on the cause</span>
+              {ex.causes.filter(c => c.tested).map(c => { const su = Number(c.tested.supports) || 0, ag = Number(c.tested.against) || 0;
+                return (<div className="kv" key={c.key}><span>{c.label}</span><span className={'v3-pill ' + (ag === 0 ? 'v3-pill-good' : su === 0 ? 'v3-pill-bad' : 'v3-pill-warn')}>{ag === 0 ? 'Supported' : su === 0 ? 'Not supported' : 'Mixed'}</span><span className="v3-muted"><span className="f">{fmtCount(su)}</span> for, <span className="f">{fmtCount(ag)}</span> against</span></div>); })}</div>}
             <div><span className="v3-db-lab">Rows that answer it</span>
               {rows.length === 0 && <span>{(f.no_row && f.no_row.said) || 'None open'}</span>}
               {rows.map(r => <div className="kv" key={r.external_id}><span>{r.does || ''}</span>
