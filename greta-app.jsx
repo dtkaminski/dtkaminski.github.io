@@ -21731,7 +21731,7 @@ const V3_DX_NAME = { sales_behind: 'Sales', profit_behind: 'Profit after ads', n
 const V3_DX_CH = { channel_inefficient: 'under its target', channel_uncaptured: 'above target, under-spent', channel_over_plan: 'over its plan' };
 const V3_DX_LEVEL = { business: 'Business', customer: 'Customers', channel: 'Channel', trust: 'Data' };
 const V3_DX_CAUSE = { board_row: 'A row on the board', sale_window: 'A sale in the window' };
-const v3DxName = f => V3_DX_NAME[f.key] || (V3_DX_CH[f.key] ? String(f.said || '').split(':')[0] + ', ' + V3_DX_CH[f.key] : v3KeyWords(f.key));
+const v3DxName = f => f.name || V3_DX_NAME[f.key] || (V3_DX_CH[f.key] ? String(f.said || '').split(':')[0] + ', ' + V3_DX_CH[f.key] : v3KeyWords(f.key));
 function V3HomeDiagnosis() {
   const D = v3HomeRead(useV3Rows('home-diagnosis', V3_HOME_DX_Q));
   const { L } = useV3Lights();
@@ -21743,26 +21743,31 @@ function V3HomeDiagnosis() {
   const M = (L && L.metrics) || {};
   const causeOf = f => { const k = f.walk && f.walk.cause; return k ? (V3_DX_CAUSE[k] || (M[k] && M[k].label) || v3KeyWords(k)) : ''; };
   const cells = [['Kind of gap', V3_DX_FRAME[d.frame]], ['Customers', V3_DX_MOTION[d.motion]], ['Room to spend', V3_DX_ROOM[d.room]], ['Data', V3_DX_TRUST[d.trust]]].filter(x => x[1]);
-  const fs = all ? d.findings : d.findings.slice(0, 5);
+  const lead = d.findings.filter(f => f.level !== 'measure');
+  const fs = all || lead.length === 0 ? d.findings : lead;
+  const pct = x => Math.round(Number(x) * 100) + '%';
   return (<section className="v3-panel v3-hj-dx" aria-label="Diagnosis">
     <div className="v3-panel-head"><h2>Diagnosis</h2><span className="v3-muted">{d.from && d.to ? v3DateSpan(String(d.from).slice(0, 10), String(d.to).slice(0, 10)) + ', against the plan' : ''}</span></div>
     <div className="v3-hj-dxstrip">{cells.map(x => <div key={x[0]}><span className="v3-db-lab">{x[0]}</span><span className={'v3-pill ' + V3_PILL_KIND[x[1][1]]}>{x[1][0]}</span></div>)}</div>
     {d.said && <p className="v3-panel-note">{d.said}</p>}
     <div className="v3-hj-scroll"><div className="v3-hj-ptable">
-      <div className="v3-hj-phead"><span>Finding</span><span>Behind plan</span><span>Cause</span><span>Rows that answer it</span></div>
+      <div className="v3-hj-phead"><span>Finding</span><span>Gap</span><span>Cause</span><span>Rows that answer it</span></div>
       {fs.map(f => { const id = f.key + '|' + (f.scope || ''), isOpen = open === id, rows = Array.isArray(f.rows) ? f.rows : [], top = rows[0], sum = Number(f.rows_gbp) || 0, cz = causeOf(f);
         const why = f.walk && Array.isArray(f.walk.why) ? f.walk.why : [];
+        const ex = f.explained || null, exTop = ex && Array.isArray(ex.causes) ? ex.causes.find(c => c.share != null) : null;
         return (<React.Fragment key={id}>
           <button type="button" className="v3-hj-prow" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : id)}>
-            <span><b>{v3DxName(f)}</b><span className="v3-muted">{V3_DX_LEVEL[f.level] || ''}</span></span>
+            <span><b>{v3DxName(f)}</b><span className="v3-muted">{f.level_label || V3_DX_LEVEL[f.level] || ''}</span></span>
             <span className="c4">{f.gbp != null ? <span className="f">{v3Gbp(Math.abs(Number(f.gbp)))}</span> : <span className="v3-muted">No figure</span>}</span>
-            <span>{cz || <span className="v3-muted">{f.level === 'channel' || f.level === 'trust' ? '' : 'No cause found yet'}</span>}</span>
+            <span>{cz || <span className="v3-muted">{f.level === 'channel' || f.level === 'trust' || f.each ? '' : 'No cause found yet'}</span>}{exTop && <span className="v3-muted">{exTop.label} explains <span className="f">{pct(exTop.share)}</span>{ex.leaf_label ? ' of the gap in ' + String(ex.leaf_label).toLowerCase() : ''}</span>}</span>
             <span>{top ? <><span>{top.title || v3KeyWords(top.external_id)}</span><span className="v3-muted">{rows.length > 1 ? fmtCount(rows.length) + ' rows' : '1 row'}{sum > 0 ? ', ' : ''}{sum > 0 && <span className="f">{v3Gbp(sum)}</span>}{sum > 0 ? ' a month' : ''}</span></>
               : <span className="v3-pill v3-pill-warn">No row</span>}</span>
           </button>
           {isOpen && <div className="v3-hj-pdetail">
             <div><span className="v3-db-lab">Finding</span><span>{f.said}</span>{f.look_at && <><span className="v3-db-lab">First look</span><span>{f.look_at}</span></>}</div>
             {why.length > 0 && <div><span className="v3-db-lab">Path to the cause</span>{why.map((w, i) => <span key={i}>{w}</span>)}</div>}
+            {ex && ex.said && <div><span className="v3-db-lab">Size of the cause</span><span>{ex.said}</span>
+              {Array.isArray(ex.causes) && ex.causes.filter(c => c.share != null).map(c => <div className="kv" key={c.key}><span>{c.label}</span><span className="f">{pct(c.share)}</span><span className="v3-muted">range <span className="f">{pct(c.share_lo)}</span> to <span className="f">{pct(c.share_hi)}</span></span></div>)}</div>}
             <div><span className="v3-db-lab">Rows that answer it</span>
               {rows.length === 0 && <span>{(f.no_row && f.no_row.said) || 'None open'}</span>}
               {rows.map(r => <div className="kv" key={r.external_id}><span>{r.does || ''}</span>
@@ -21771,7 +21776,7 @@ function V3HomeDiagnosis() {
           </div>}
         </React.Fragment>); })}
     </div></div>
-    {d.findings.length > 5 && <div className="v3-panel-pad"><button type="button" className="v3-btn v3-btn-q" onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show all ' + fmtCount(d.findings.length)}</button></div>}
+    {lead.length > 0 && d.findings.length > lead.length && <div className="v3-panel-pad"><button type="button" className="v3-btn v3-btn-q" onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show all ' + fmtCount(d.findings.length)}</button></div>}
   </section>);
 }
 
