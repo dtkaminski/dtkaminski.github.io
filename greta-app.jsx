@@ -22041,6 +22041,76 @@ function V3HomeLessons({ q, board }) {
   </section>);
 }
 
+// ── Now what (1433): the one move ───────────────────────────────────────────────────────────────────────────
+// fn_brand_now_what walks the diagnosis top down (business, customers, channel) and names one open row: the channel
+// finding that matches the kind of gap, else the lead customer or business finding, with tracking or a stopped feed
+// first when a media move would rest on it. It sits above the money-ranked board, which keeps its order. The owner
+// decides here (take it on, done, not now, give it to someone) through the same calls as the board.
+const V3_HOME_NW_Q = v3One('fn_brand_now_what');
+const V3_NW_PLAN = { confirmed: ['Confirmed', 'good'], draft: ['Draft, not confirmed', 'warn'], none: ['None', 'bad'] };
+const V3_NW_GATE = { tracking: 'Tracking first: an ad move reads right only once the ad platforms and the shop agree on orders.',
+  stale: 'A feed has stopped, so the figures wait on it.' };
+const v3NwName = a => (a && (a.name || V3_DX_NAME[a.key] || (V3_DX_CH[a.key] && a.said ? String(a.said).split(':')[0] : '') || v3KeyWords(a.key))) || '';
+const v3NwLead = t => v3ClipClause(String(t || '').replace(/^([\s\S]+?[.!?])\s[\s\S]*$/, '$1'));
+function V3HomeNowWhat() {
+  const N = v3HomeRead(useV3Rows('home-now-what', V3_HOME_NW_Q));
+  const [mode, setMode] = React.useState('open');   // open, pass, closed
+  const [who, setWho] = React.useState('');
+  const [st, setSt] = React.useState({ text: '', busy: false, err: '' });
+  if (N.loading) return <section className="v3-panel" aria-label="Move" aria-busy="true"><div className="v3-panel-head"><h2>Move</h2></div><div className="v3-panel-pad"><V3SkeletonRows n={2}/></div></section>;
+  const w = N.v;
+  if (!w || w.state !== 'move' || !w.move || !w.move.external_id) return null;
+  const m = w.move, ext = m.external_id, a = m.answers || {}, plan = w.plan || { state: 'none' }, P = V3_NW_PLAN[plan.state] || V3_NW_PLAN.none;
+  const pr = m.prediction || null;
+  const due = v3Fri(0);
+  const run = async (fn, text) => { setSt({ text: '', busy: true, err: '' });
+    try { await fn(); setSt({ text, busy: false, err: '' }); setMode('closed'); v3QRefresh(['home-now-what', 'home-running', 'home-board', 'board-moves']); }
+    catch (e) { setSt({ text: '', busy: false, err: String((e && e.message) || e) }); } };
+  const takeOn = owner => run(async () => { const sb = window.FRKL_LIVE && window.FRKL_LIVE.sb, b = window.FRKL_LIVE && window.FRKL_LIVE.brandId;
+    if (!sb || !b) throw new Error('Your session expired. Refresh the page and sign in again.');
+    const q = await sb.rpc('fn_action_take_on', { p_brand: b, p_external_id: ext, p_owner: owner, p_due: due });
+    if (q && q.error) throw new Error(/42501|not allowed/i.test(String(q.error.code || q.error.message)) ? 'Only the owner or an editor can decide this.' : (q.error.message || 'Could not save. Try again.'));
+  }, (owner === 'You' ? 'Taken on' : 'With ' + owner) + ', due ' + v3DowDay(due));
+  const done = () => run(() => v3Decide(ext, 'done'), 'Done');
+  const park = () => { const until = v3IsoAdd(new Date().toISOString().slice(0, 10), 14); return run(() => v3Decide(ext, 'not_now', until, null), 'Not now, back on ' + v3Day(until)); };
+  return (<section className="v3-panel v3-hj-nw" aria-label="Move">
+    <div className="v3-panel-head"><h2>Move</h2><span className="v3-muted">{w.as_of ? 'Read ' + v3Day(String(w.as_of).slice(0, 10)) : ''}</span></div>
+    <div className="v3-hj-dxstrip">
+      <div><span className="v3-db-lab">Plan</span><span className={'v3-pill ' + V3_PILL_KIND[P[1]]}>{P[0]}</span></div>
+      {plan.to && <div><span className="v3-db-lab">Plan ends</span><span className="f">{v3Day(String(plan.to).slice(0, 10))}</span></div>}
+      {w.frame && V3_DX_FRAME[w.frame] && <div><span className="v3-db-lab">Kind of gap</span><span className={'v3-pill ' + V3_PILL_KIND[V3_DX_FRAME[w.frame][1]]}>{V3_DX_FRAME[w.frame][0]}</span></div>}
+    </div>
+    {w.gated && V3_NW_GATE[w.gated] && <p className="v3-panel-note">{V3_NW_GATE[w.gated]}</p>}
+    <div className="v3-hj-week">
+      <div className="l"><div className="b">
+        <div className="h"><b>{v3NwName(a) || v3KeyWords(ext)}</b>{a.level && <span className="v3-muted">{V3_DX_LEVEL[a.level] || ''}</span>}</div>
+        <span className="w">{v3NwLead(m.title)}</span>
+        {a.said && <span className="w">Answers: {a.said}</span>}
+        {m.first_step && <dl className="v3-hj-prep"><div><dt>First step</dt><dd>{m.first_step}</dd></div>
+          {pr && pr.days && <div><dt>Read</dt><dd>{pr.read_on ? v3Day(String(pr.read_on).slice(0, 10)) : pr.days + ' days after it starts'}</dd></div>}
+          {w.then && <div><dt>Then</dt><dd>{v3NwLead(w.then.title) || v3KeyWords(w.then.external_id)}</dd></div>}</dl>}
+        <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, ext)}>Root cause and test design</button></div>
+      </div></div>
+      <div className="r">
+        <div className="worth">{m.gbp != null && Number(m.gbp) > 0 ? <><span className="f">{v3Gbp(m.gbp)}</span><span className="v3-muted">a month</span></> : <span className="v3-muted">No figure</span>}</div>
+        {m.taken_on && mode === 'open' && <span className="v3-pill v3-pill-none">{'Taken on' + (m.due_on ? ', due ' + v3DowDay(String(m.due_on).slice(0, 10)) : '')}</span>}
+        {mode === 'open' && <div className="v3-hj-btns">
+          {!m.taken_on && <button type="button" className="v3-btn v3-db-apply" disabled={st.busy} onClick={() => takeOn('You')}>{st.busy ? 'Saving' : 'Take it on'}</button>}
+          <button type="button" className="v3-btn" disabled={st.busy} onClick={done}>Done</button>
+          <button type="button" className="v3-btn v3-btn-q" disabled={st.busy} onClick={park}>Not now</button>
+          {!m.taken_on && <button type="button" className="v3-btn v3-btn-q" disabled={st.busy} onClick={() => setMode('pass')}>Give it to someone</button>}
+        </div>}
+        {mode === 'pass' && <div className="v3-hj-confirm">
+          <label><span className="v3-db-lab">Who does it</span><input className="v3-search" type="text" aria-label="Who does it" value={who} maxLength={80} onChange={e => setWho(e.target.value)} placeholder="A name or an agency"/></label>
+          <div className="v3-hj-btns"><button type="button" className="v3-btn v3-db-apply" disabled={st.busy || !who.trim()} onClick={() => takeOn(who.trim())}>{st.busy ? 'Saving' : 'Give it to them'}</button>
+            <button type="button" className="v3-btn v3-btn-q" disabled={st.busy} onClick={() => setMode('open')}>Back</button></div>
+        </div>}
+        {mode === 'closed' && <div className="v3-hj-btns"><span className="v3-pill v3-pill-none">{st.text}</span></div>}
+        {st.err && <span className="v3-down" role="alert">{st.err} <button type="button" className="v3-panel-link" onClick={() => setSt({ text: '', busy: false, err: '' })}>Try again</button></span>}
+      </div>
+    </div>
+  </section>);
+}
 function V3TodayLead() {
   const q = v3GoalSeed(useV3Rows('today-goal', V3_TODAY_GOAL_Q));
   const board = useV3Board();
@@ -22057,6 +22127,7 @@ function V3TodayLead() {
     <V3NumbersConnect/>
     <V3BusinessState part="signs"/>
     <div className="v3-hj-eyebrow">Now what</div>
+    <V3HomeNowWhat/>
     <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>
     <V3HomeThisWeek q={q} board={board}/>
     <V3HomeRunning board={board}/>

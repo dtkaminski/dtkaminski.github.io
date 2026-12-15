@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Greta: your decision</title>
+<link rel="stylesheet" href="./design-tokens.css">
+<style>
+  /* 1434: the page a decision link in the Monday email opens. It asks before it records anything, so a mail
+     scanner that opens the link changes nothing. Every value is a token from design-tokens.css. */
+  body { margin: 0; background: var(--color-surface); color: var(--color-ink); font-family: var(--font-sans); font-size: var(--text-sm); }
+  main { max-width: 34rem; margin: 0 auto; padding: var(--space-10) var(--space-4); }
+  .panel { background: var(--color-panel); border: 1px solid var(--color-line); border-radius: var(--radius-panel); }
+  .panel > div { padding: var(--space-5) var(--space-6); }
+  .panel > div + div { border-top: 1px solid var(--color-line); }
+  .lab { display: block; font-size: var(--text-xs); color: var(--color-muted); margin-bottom: var(--space-1); }
+  h1 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.4; }
+  p { margin: 0; line-height: 1.5; color: var(--color-muted); }
+  .brand { font-size: var(--text-xs); color: var(--color-muted); margin-bottom: var(--space-3); }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line-strong);
+          border-radius: var(--radius-md); background: var(--color-input); color: var(--color-ink); }
+  .btns { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); cursor: pointer;
+           border: 1px solid var(--color-ink); background: var(--color-ink); color: var(--color-panel); }
+  button[disabled] { opacity: 0.6; cursor: default; }
+  a { color: var(--color-ink); font-weight: 600; }
+  .done { color: var(--color-success); font-weight: 600; }
+  .bad { color: var(--color-danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand" id="brand">Greta</div>
+  <section class="panel" aria-live="polite">
+    <div>
+      <span class="lab" id="what">Move</span>
+      <h1 id="title">Reading the link</h1>
+    </div>
+    <div id="ask" hidden>
+      <span class="lab">Decision</span>
+      <p id="decision"></p>
+      <div id="whoWrap" hidden style="margin-top: var(--space-3);">
+        <label class="lab" for="who">Who does it</label>
+        <input id="who" type="text" maxlength="80" placeholder="A name or an agency" autocomplete="off">
+      </div>
+      <div class="btns" style="margin-top: var(--space-4);">
+        <button type="button" id="go">Confirm</button>
+        <a href="./app/">Open Greta instead</a>
+      </div>
+    </div>
+    <div id="out" hidden><p id="outText"></p><p style="margin-top: var(--space-3);"><a href="./app/">Open Greta</a></p></div>
+  </section>
+</main>
+<script>
+(function () {
+  var FN = 'https://awcncqvsnuhqyihpdgcx.supabase.co/functions/v1/owner-decide';
+  var d = new URLSearchParams(location.search).get('d') || '';
+  // the token stays in this page only: out of the address bar, the history and any referrer
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  var $ = function (id) { return document.getElementById(id); };
+  var WORDS = { do: 'Take it on yourself, due by the end of next week.', done: 'Mark it done. Its result is read against its prediction on its read date.',
+    not_now: 'Not now. It comes back in two weeks.', pass: 'Give it to someone, due by the end of next week.' };
+  var day = function (iso) { try { return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); } catch (e) { return iso; } };
+  var lead = function (t) { t = String(t || ''); var m = t.match(/^([\s\S]+?[.!?])\s/); return m ? m[1] : t; };
+  function out(text, cls) { $('ask').hidden = true; $('out').hidden = false; $('outText').textContent = text; $('outText').className = cls || ''; }
+  var STATE = { used: 'This decision is already recorded.', expired: 'This link has run out. Decide in Greta instead.',
+    closed: 'This move is closed already.', unknown: 'This link is not valid.', error: 'The link could not be read. Try again in a minute.' };
+  if (!/^[0-9a-f]{64}$/.test(d)) { $('title').textContent = 'Decision'; out(STATE.unknown, 'bad'); return; }
+  fetch(FN + '?d=' + d, { method: 'GET', referrerPolicy: 'no-referrer' }).then(function (r) { return r.json(); }).then(function (r) {
+    if (r.brand) $('brand').textContent = 'Greta, ' + r.brand;
+    $('title').textContent = lead(r.title) || 'Move';
+    if (!r.ok) { out(STATE[r.state] || STATE.unknown, r.state === 'used' ? 'done' : 'bad'); return; }
+    $('decision').textContent = WORDS[r.decision] || '';
+    $('whoWrap').hidden = r.decision !== 'pass';
+    $('ask').hidden = false;
+    $('go').onclick = function () {
+      var who = $('who').value.trim();
+      if (r.decision === 'pass' && !who) { $('who').focus(); return; }
+      $('go').disabled = true; $('go').textContent = 'Saving';
+      fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ d: d, who: who || null }), referrerPolicy: 'no-referrer' })
+        .then(function (x) { return x.json(); }).then(function (x) {
+          if (!x.ok) { out(x.state === 'refused' ? 'Only the owner or an editor can decide this.' : (STATE[x.state] || STATE.error), 'bad'); return; }
+          out(x.decision === 'do' ? 'Recorded: taken on, due ' + day(x.due_on) + '.'
+            : x.decision === 'pass' ? 'Recorded: with ' + x.who + ', due ' + day(x.due_on) + '.'
+            : x.decision === 'not_now' ? 'Recorded: not now, back on ' + day(x.until) + '.'
+            : 'Recorded: done.', 'done');
+        }).catch(function () { $('go').disabled = false; $('go').textContent = 'Confirm'; out(STATE.error, 'bad'); });
+    };
+  }).catch(function () { out(STATE.error, 'bad'); });
+})();
+</script>
+</body>
+</html>
