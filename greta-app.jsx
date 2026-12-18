@@ -8833,7 +8833,7 @@ async function v3AskFacts(question) {
   // The registered figures (1080): the page load's read when it has landed, else one read alongside the rest.
   const figP = (V3_Q.figures && V3_Q.figures.rows) ? Promise.resolve(V3_Q.figures.rows) : T(V3_FIGURES_Q(sb, b), 9000);
   const tgP = (V3_Q['today-goal'] && V3_Q['today-goal'].rows) ? Promise.resolve(V3_Q['today-goal'].rows) : T(V3_TODAY_GOAL_Q(sb, b), 9000);
-  const [lad, goalR, paceR, ueR, drift, cogsR, cfgR, cal, found, curveR, boardR, stockR, stateR, flowsR, campsR, clR, devR, perfR, contribR, factsR, reorderR, laneR] = await Promise.all([
+  const [lad, goalR, paceR, ueR, drift, cogsR, cfgR, cal, found, curveR, boardR, stockR, stateR, flowsR, campsR, clR, devR, perfR, contribR, factsR, reorderR, laneR, yearR] = await Promise.all([
     T(V3_LADDER_Q(sb, b)), T(V3_GOAL_Q(sb, b)), T(v3PlanQ(Q.start, Q.end, null)(sb, b), 15000), T(V3_UE_Q(sb, b)),
     T(V3_DRIFT_Q(sb, b)), T(V3_COGSQ_Q(sb, b)),
     T(sb.from('brand_config').select('supplier_lead_time_weeks,fixed_costs_monthly,cash_floor,opening_cash,opening_cash_as_of').eq('brand_id', b).limit(1)),
@@ -8875,6 +8875,11 @@ async function v3AskFacts(question) {
     (typeof V3_BOARD !== 'undefined' && Array.isArray(V3_BOARD.unpriced)) ? Promise.resolve(V3_BOARD.unpriced)
       : T(sb.from('vw_brand_action_unpriced').select('external_id,description,category,origin,step1,lane_kind,lane_said,due_on,days_to_due,lane_rank')
         .eq('brand_id', b).order('lane_rank', { ascending: true }).limit(8)),
+    // 1444: the year forecast, this year and next, for a question about the year; other ad spends when it is about ads too
+    V3_ASK_YEAR.test(question || '') ? Promise.all([null, 'other', 0.75, 1.25].map(k => k === 'other'
+        ? T(sb.rpc('fn_year_forecast', { p_brand: b, p_year: Number(today.slice(0, 4)) + (Number(today.slice(5, 7)) === 12 ? 0 : 1) }), 15000)
+        : k == null ? T(sb.rpc('fn_year_forecast', { p_brand: b }), 15000)
+        : tq.ads ? T(sb.rpc('fn_year_forecast', { p_brand: b, p_spend_x: k }), 15000) : null)) : none,
   ]);
   const H = window.GRETA_HEADLINE || {};
   // not a registered figure: margin over net sales (cm_ratio_30d is over order value); kept for the typical
@@ -8990,7 +8995,17 @@ async function v3AskFacts(question) {
     average_cost_per_new_customer_basis: (P.breakdown && P.breakdown.cost_per_new_customer_basis)
       || 'the plan’s ad budget over the new customers it expects across its whole period; not what a new customer costs now, which is customers.cost_to_win_a_new_customer_last_30_days',
     months: (P.months || []).map(m => ({ month: String(m.month).slice(0, 7), sales: R(m.sales), ad_spend: R(m.spend), new_customers: R(m.new_customers) })),
-    note: 'The quarter plan: own seasonality, returning customers at their recent rate, new-customer sales rising with ad spend along the measured curve (each extra pound buys less). It spreads the budget by season, so a peak month gets more and an ordinary month less.' };
+    note: 'The quarter plan: own seasonality, returning customers ' + (v3OnYear(P) ? 'as the year forecast reads them' : 'at their recent rate') + ', new-customer sales rising with ad spend along the measured curve (each extra pound buys less). It spreads the budget by season, so a peak month gets more and an ordinary month less.' };
+  if (yearR) {
+    const Y = [yearR[0], yearR[1]].filter(x => x && x.ok), mo = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b|\b(months?|quarters?|q[1-4]|spring|summer|autumn|winter)\b/i.test(question || '');
+    const alt = [yearR[2], yearR[3]].filter(x => x && x.ok);
+    if (Y.length) f.year_forecast = {
+      years: Y.sort((a, b2) => a.year - b2.year).map(F => Object.assign({ year: F.year, said: v3YearSaid(F) },
+        mo ? { months: (F.months || []).map(m => ({ month: String(m.month).slice(0, 7), state: m.state === 'done' ? 'finished' : m.state === 'under_way' ? 'under way' : 'forecast', sales: R(m.sales), ad_spend: R(m.spend), last_year_sales: m.ly_sales == null ? null : R(m.ly_sales) })) } : {})),
+      at_other_ad_spend: alt.length ? alt.map(F => ({ year: F.year, ad_spend: v3GbpRound(F.total.spend), against_last_year: F.spend_x < 1 ? '25% less' : '25% more', sales: v3GbpRound(F.total.sales), profit_after_ads: F.total.profit == null ? null : v3GbpRound(F.total.profit) })) : undefined,
+      note: 'A forecast, not a goal or a plan. It is on Growth, Year forecast, where the owner sets ad spend by month and channel.' };
+    else { const N = yearR.find(x => x && !x.ok); if (N) f.year_forecast = { none_because: v3YfEmpty(N) }; }
+  }
   const U = r0(ueR);
   // the last 30 days decide whether a new customer pays back (as Today, Customers and Growth say it)
   const SU = (r0(stateR) && r0(stateR).state && r0(stateR).state.unit) || {};
@@ -9258,6 +9273,17 @@ const V3_ASK_BUDGET = 18000;   // measured 6 Oct: 13,354 characters = 3,926 toke
 // never kept to (see the end of buildAskContext). A refused request measured 30,100 characters = 6,647
 // prompt tokens (4.5 a token); 24,000 is about 6,000 tokens at a cautious 4 a token, leaving 1,500 for the answer.
 const V3_ASK_TOTAL = 24000;
+// 1444: a question about the year, or a forecast past this quarter, is answered from the year forecast
+const V3_ASK_YEAR = /\b(years?|annual\w*|20[2-3]\d|twelve months|12 months|forecast\w*|predict\w*|projec\w*|where .* (land|end up)|returning customers?\b.*\b(bring|spend|worth)|next (month|quarter|spring|summer|autumn|winter))\b/i;
+const v3YearSaid = F => { const T = F.total, LY = F.last_year, L = F.layers || {}, E = (F.record && F.record.errors && F.record.errors['12']) || null, near = v3GbpRound, AD = F.ads || {};
+  const up = LY && Number(LY.sales) > 0 ? Number(T.sales) / Number(LY.sales) - 1 : null, g = F.goal ? Number(T.sales) - Number(F.goal.sales) : null;
+  return F.year + ' is forecast at ' + near(T.sales) + ' of sales, between ' + near(T.lo) + ' and ' + near(T.hi)
+    + (up != null ? (Math.abs(up) < 0.005 ? ', level with ' : ', ' + Math.round(Math.abs(up) * 100) + '%' + (up < 0 ? ' down on ' : ' up on ')) + (LY.estimate ? near(LY.sales) + ' expected in ' : fmtMoney(LY.sales) + ' in ') + (Number(F.year) - 1) : '') + '. '
+    + (Number(T.done) > 0 ? fmtMoney(T.done) + ' of it was sold by ' + v3Day(F.as_of) + '. ' : '')
+    + (T.profit != null ? 'Profit after ads comes to ' + near(T.profit) + ' on ' + near(T.spend) + ' of ad spend' + (AD.has_plan ? ', as your ad plan has it. ' : Number(T.months_ahead) > 1 ? ', each month ahead as last year. ' : '. ') : '')
+    + near(L.prior) + ' comes from customers won before the year, ' + near(L.in_year) + ' from repeat orders by customers won in it, and ' + near(L.new) + ' from first orders.'
+    + (g != null ? ' That is ' + near(Math.abs(g)) + (g < 0 ? ' short of' : ' over') + ' the sales goal of ' + fmtMoney(F.goal.sales) + '.' : '')
+    + (E && Number(T.months_ahead) > 1 ? ' Past forecasts a year ahead missed by ' + fmtPctN(E.rms) + ' either way.' : ''); };
 const V3_ASK_TOPICS = {
   ads: /\b(ad|ads|advert\w*|meta|facebook|instagram|google|spend\w*|roas|campaign\w*|creative\w*|channel\w*|acquisition|new customers?|cac|budget|cost per|cpc|cpm|click\w*)\b/i,
   site: /\b(site|website|conversion|convert\w*|traffic|session\w*|checkout|basket|cart|visit\w*|page\w*|mobile|bounce)\b/i,
@@ -9340,7 +9366,7 @@ const V3_ASK_WORDS = { recent_context: 'the recent weeks', pounds_are: 'what the
   stock_named: 'the stock plan', stock_at_risk: 'the stock plan', order_units: 'units to order', lost_before_lands: 'profit lost before it lands',
   order_placed_today_lands: 'when an order placed today lands', lands_before_peak_starts: 'whether it lands before the peak',
   promotions_planned: 'planned promotions', emails_planned: 'planned emails', next_peak: 'the next peak', typical_month: 'a typical month',
-  quarter_plan_at_todays_ad_spend: 'the quarter plan', site_last_30_days: 'the site figures', email_flows: 'your email flows',
+  quarter_plan_at_todays_ad_spend: 'the quarter plan', year_forecast: 'the year forecast', at_other_ad_spend: 'the year at another ad spend', none_because: 'why there is none', site_last_30_days: 'the site figures', email_flows: 'your email flows',
   email_campaigns: 'your email campaigns', weekly_shop: 'the weekly sales', board: 'the board', held: 'what Greta is holding back',
   what_moved_profit_after_ads: 'what moved your profit', main_cause: 'the main cause', products_to_reorder_now_board_1: 'products to reorder now',
   of_them_out_of_stock_now: 'already out of stock', out_of_stock_now_examples: 'products out of stock',
@@ -9473,6 +9499,14 @@ function v3AskGoalLead(text, facts, question) {
   const said = facts && facts.goal_verdict && facts.goal_verdict.said, q = String(question || '');
   if (!said || !V3_ASK_ON_TRACK.test(q) || /\b(why|cut|spend\w*|ads?|budget)\b/i.test(q)) return text;
   return said;
+}
+// 1444: an answer about the year that leaves out the forecast's own figure opens with it
+function v3AskYearLead(text, facts, question) {
+  const Y = facts && facts.year_forecast && facts.year_forecast.years, q = String(question || '');
+  if (!Y || !Y.length || !/\b(forecast\w*|predict\w*|projec\w*|next year|where .* (land|end up)|this year (land|end|finish)\w*|what will|how much will)\b/i.test(q)) return text;
+  const named = q.match(/\b20[2-3]\d\b/), F = (named && Y.find(x => String(x.year) === named[0])) || (/\bthis year\b/i.test(q) ? Y[0] : Y[Y.length - 1]);
+  const fig = (F.said.match(/forecast at (\S+) of sales/) || [])[1];
+  return !fig || String(text || '').indexOf(fig) >= 0 || /\b(month|quarter|q[1-4])\b/i.test(q) ? text : F.said + '\n\n' + text;
 }
 // An answer given before today (London): its figures and next step were that day's, not today's board's.
 function v3AskIsOld(m) {
@@ -9733,6 +9767,7 @@ function buildAskContext(facts, question, budget){
     ['facts.goal', () => /\b(goal|target|on track|quarter)\b/i.test(qs)],
     ['facts.ad_spend_answer', () => topics.ads || /\b(ads?|spend\w*|budget|cut|goal|target|on track|forecast)\b/i.test(qs)],
     ['facts.quarter_plan_at_todays_ad_spend', () => !(meta.facts && meta.facts.ad_spend_answer) && (topics.ads || /\b(goal|plan|quarter|forecast|target|budget|on track|afford|peak)\b/i.test(qs))],
+    ['facts.year_forecast', () => V3_ASK_YEAR.test(qs)],
     ['facts.best_sellers_stock', () => topics.stock || topics.products || /\b(best.?sell\w*|top sell\w*|products?)\b/i.test(qs)],
     ['facts.best_seller_verdict', () => topics.stock || topics.products || /\b(best.?sell\w*|top sell\w*|products?)\b/i.test(qs)],
     ['facts.customers', () => /\b(customers?|repeat|returning|retention|ltv|cac|win|loyal\w*)\b/i.test(qs)],
@@ -9813,7 +9848,7 @@ function buildAskContext(facts, question, budget){
   Array.from(keepSeries).forEach(k => { if (size() > BUDGET && data[k]) { delete data[k]; delete dictionary[k]; } });
   // the no-figure rows a question is about stay, as the board does (three, already short)
   // and so does the answer to the question asked: "should I cut Meta?" lost the ad spend answer to this line (3 Nov)
-  needs.forEach(([key, needed]) => { if (size() > BUDGET && !((key === 'board_no_figure' || key === 'facts.ad_spend_answer' || key === 'facts.goal_verdict') && needed())) dropPart(key); });
+  needs.forEach(([key, needed]) => { if (size() > BUDGET && !((key === 'board_no_figure' || key === 'facts.ad_spend_answer' || key === 'facts.goal_verdict' || key === 'facts.year_forecast') && needed())) dropPart(key); });
   return { _meta: meta, data, topics, chars: size() };
 }
 // Answer depth -> the model that serves it. The only place a model id appears on the
@@ -9960,6 +9995,8 @@ STOCK questions: when the owner says "our best seller", the first sentences are 
 
 ON TRACK and GOAL questions (am I on track, will I hit my goal): answer with facts.goal_verdict.said as written and nothing else. If the question also asks why, or about ads or spend, quote its first paragraph, then answer that. Never set 30 days of sales against the quarter's sales goal, and never call a plan's profit figure the goal.
 
+YEAR and FORECAST questions (where the year will land, next year, a month past this quarter, what returning customers will bring): the first sentences are the said in facts.year_forecast for the year asked about (next year when none is named and this one is nearly over), as written. Then its months, or at_other_ad_spend, when asked. If it holds none_because, give that. It is a forecast, never the goal or the plan.
+
 SHOULD I CUT OR SPEND ON ADS, how much to spend, or whether the goal needs more ads: the first sentences are facts.ad_spend_answer.said as written. Then the board ads action: from and to the figures it gives, with its pounds a month; facts.ad_budget_for_all_ads says how the plan keeps budget for the peak (next_month_per_week), so cutting now is how the peak gets its money. Never advise keeping today’s spend when an action says cut. Never say the board has no cut for a channel that facts.ad_spend_answer.cuts_on_the_board or the board names. The return on all ads together is not one channel’s return: never use it to judge a channel.
 
 CASH and AFFORD questions: the first sentence is facts.cash_to_the_plan_end.verdict as written. Then the lowest_cash_need and when, from its said. The cash balance is one the owner entered, not measured: say so once. Slow stock is not cash.
@@ -9983,7 +10020,7 @@ Answer only the newest question. Earlier exchanges are background: never repeat 
 SHAPE: start with the answer itself in one or two plain sentences, with the figure that decides it. Then at most three short points, or one small table when comparing several things. Keep it under about 180 words unless the question asks for a list. No headings unless there are more than three parts. End with the one thing to do next: the board action that answers this question (for an ads question, the ads action, not the top of the board), worded as the board words it.
 Write for the owner: never show field or table names, and never a dotted name such as next_peak.promotions_planned (readout, facts, pounds_are, rung, stock_named, order_units, recent_context); say what they mean. Use a short table only when it helps.
 
-Never invent a forecast beyond facts.quarter_plan_at_todays_ad_spend. If the question cannot be answered from what was sent, say what is missing (_meta.left_out_for_room names figures left out for room: suggest asking about them directly). Plain British English, no jargon, £ for money. Short questions get a short answer with the number and its calculation; diagnosis questions get: the corrected read, the numbers, what was ruled out, what to do in order, and what would change your mind.
+Never invent a forecast beyond facts.year_forecast and facts.quarter_plan_at_todays_ad_spend. If the question cannot be answered from what was sent, say what is missing (_meta.left_out_for_room names figures left out for room: suggest asking about them directly). Plain British English, no jargon, £ for money. Short questions get a short answer with the number and its calculation; diagnosis questions get: the corrected read, the numbers, what was ruled out, what to do in order, and what would change your mind.
 
 Facts and readout:
 ${metaStr}
@@ -10031,7 +10068,7 @@ ${dataStr}`;
       // the owner is told, so a thinner answer is not mistaken for Greta's best.
       const quickNote = askDepth === 'thorough' && /(^|[^0-9])(20b|8b)|mini|scout|haiku/i.test(String(data.model || ''))
         ? '\n\n*Answered by Greta’s quicker model because the main one was busy. Ask again in a few minutes for a fuller answer.*' : '';
-      setHistory(h=>[...h, {role:'assistant', content:v3AskCheck(v3AskGoalLead(v3AskScrub(data.text || '(no response)', facts), facts, q), systemPrompt + JSON.stringify(apiMessages)) + quickNote, checked:true, time:Date.now(), usage:data.usage||{}}]);
+      setHistory(h=>[...h, {role:'assistant', content:v3AskCheck(v3AskYearLead(v3AskGoalLead(v3AskScrub(data.text || '(no response)', facts), facts, q), facts, q), systemPrompt + JSON.stringify(apiMessages)) + quickNote, checked:true, time:Date.now(), usage:data.usage||{}}]);
     } catch (e) {
       setError(e.message || String(e));
       setHistory(h=>h.slice(0,-1)); // drop the user message on failure
@@ -14196,12 +14233,16 @@ const GP_FLAG_TEXT = {
     return 'So far this quarter new customers bought ' + Math.round(r * 100) + '% of what Greta\u2019s model expected at the ads you ran (' + GP_gbp(t.new_sales) + ' against ' + GP_gbp(t.model_expected) + ' in ' + t.days + ' days). '
       + 'The days left are planned ' + Math.round(Math.abs(1 - c) * 100) + '% ' + (c < 1 ? 'lower' : 'higher') + ' for it: part of the way, because a few weeks can be noise.';
   },
+  owner_ad_plan: 'The months you set on the ad plan (Growth, Year forecast) take that ad spend as it stands.',
   no_ad_history: 'There is no ad-spend history yet, so new-customer sales are carried at their current rate and no budget is planned.',
   short_base: 'There are fewer than three full months of trading behind this, so the starting point is thin.'
 };
 const GP_MONTH_NAME = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function gpMonthName(iso) { return GP_MONTH_NAME[Number(String(iso).slice(5, 7)) - 1] || ''; }
 
+// 1444: a plan worked out since then reads returning customers and the starting level from the year forecast on Growth
+const v3OnYear = d => !!d && (d.flags || []).indexOf('year_forecast_level') >= 0;
+const v3RetHow = d => v3OnYear(d) ? 'as the year forecast on Growth reads them' : 'their recent rate, adjusted for the season';
 function GP_PlanBreakdown({ d }) {
   const st = React.useState(false), open = st[0], setOpen = st[1];
   if (!d || !d.breakdown) return null;   // an old-shaped result (server not updated) renders no breakdown
@@ -14216,13 +14257,14 @@ function GP_PlanBreakdown({ d }) {
   const hi = Math.max(1, ...idx);
   const held = (d.flags || []).indexOf('held_at_first_order_profit') >= 0;
   const basisLine = d.basis === 'revenue' && held
-    ? <>You asked for <b>{GP_gbp(d.goal)}</b> of sales. Returning customers bring <b>{GP_gbp(b.returning_sales)}</b> on their own, their recent rate, adjusted for the season. New customers bought with a budget that still pays for itself on their first order bring <b>{GP_gbp(b.new_sales)}</b> more, so this plan reaches about <b>{v3About(d.revenue_target)}</b>.</>
+    ? <>You asked for <b>{GP_gbp(d.goal)}</b> of sales. Returning customers bring <b>{GP_gbp(b.returning_sales)}</b> on their own, {v3RetHow(d)}. New customers bought with a budget that still pays for itself on their first order bring <b>{GP_gbp(b.new_sales)}</b> more, so this plan reaches about <b>{v3About(d.revenue_target)}</b>.</>
     : d.basis === 'revenue'
-    ? <>You asked for <b>{GP_gbp(d.goal)}</b> of sales. Returning customers bring <b>{GP_gbp(b.returning_sales)}</b> on their own, their recent rate, adjusted for the season. The other <b>{GP_gbp(b.new_sales)}</b> has to come from new customers, and this is the ad budget that buys it, given how your new-customer sales respond to spend and when demand peaks.</>
+    ? <>You asked for <b>{GP_gbp(d.goal)}</b> of sales. Returning customers bring <b>{GP_gbp(b.returning_sales)}</b> on their own, {v3RetHow(d)}. The other <b>{GP_gbp(b.new_sales)}</b> has to come from new customers, and this is the ad budget that buys it, given how your new-customer sales respond to spend and when demand peaks.</>
     : d.basis === 'cam' && (d.flags || []).indexOf('goal_above_max') >= 0
     ? <>You asked for <b>{GP_gbp(d.goal)}</b> of profit after ads. That is more than any budget reaches this quarter, so this is the budget that makes the most: past it, each extra pound of ads brings back less than a pound of profit.</>
     : d.basis === 'cam'
     ? <>You asked for <b>{GP_gbp(d.goal)}</b> of profit after ads, treated as a floor: this is the most growth that still clears it, the biggest budget at which profit after ads stays at your goal{(d.flags || []).indexOf('capped_at_spend_seen') >= 0 ? ', stopped at three times your biggest month of spend' : ''}.</>
+    : (d.flags || []).indexOf('owner_ad_plan') >= 0 ? <>No goal set, so this runs on the ad plan you set on Growth, and on your recent ad spend for any month you have not set.</>
     : <>No goal set, so this carries your recent ad spend, about <b>{v3About(inp.base_monthly_spend)}</b> a month, through the quarter, spread toward the months where it buys most.</>;
 
   const td = d.to_date;
@@ -14311,7 +14353,7 @@ function GP_PlanBreakdown({ d }) {
           ? 'Worked out from your first year of trading, blended with a typical UK online-retail pattern because one year is thin evidence. It sharpens as your history builds.'
           : 'There is no full year of your trading yet, so this uses a typical UK online-retail pattern, soft spring and summer, a lift into October, a November and December peak. It is replaced by your own pattern once you have a year.'}
         {' '}How far to lean on it: <b>{(V3_CONF[s.confidence] && V3_CONF[s.confidence].label) || s.confidence}</b>{s.year_to_year_spread != null && Number(s.year_to_year_spread) > 0.35 ? ', your years differ quite a lot from each other' : ''}.</p>
-      {doubling != null && <p className="gp-plan-say">Doubling the ad budget buys about {v3WalkDp(doubling, 2)}× the new-customer sales, not 2×, {inp.beta_source === 'measured' ? 'measured from your own spend history' : 'a standard assumption until yours can be measured'}. The starting point is your last {inp.base_months} full month{inp.base_months === 1 ? '' : 's'} ({inp.base_from ? gpMonthName(inp.base_from) : ''} to {inp.base_to ? gpMonthName(inp.base_to) : ''}) with the season taken out.</p>}
+      {doubling != null && <p className="gp-plan-say">Doubling the ad budget buys about {v3WalkDp(doubling, 2)}× the new-customer sales, not 2×, {inp.beta_source === 'measured' ? 'measured from your own spend history' : 'a standard assumption until yours can be measured'}. {v3OnYear(d) ? 'The starting point is the year forecast on Growth.' : 'The starting point is your last ' + inp.base_months + ' full month' + (inp.base_months === 1 ? '' : 's') + ' (' + (inp.base_from ? gpMonthName(inp.base_from) : '') + ' to ' + (inp.base_to ? gpMonthName(inp.base_to) : '') + ') with the season taken out.'}</p>}
       {ceil && ceil.best_cam != null && <p className="gp-plan-say">The most profit after ads in reach this quarter is about <b>{v3About(ceil.best_cam)}</b>, at about {v3About(ceil.best_spend)} of ads and {GP_gbp(ceil.best_sales)} of sales. Spending past that buys sales but costs profit.</p>}
     </section>
 
@@ -22757,14 +22799,20 @@ function v3GyRange(k, l) {
   return [Math.min(b * 0.8, p), top * 1.25];
 }
 const v3GyList = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
-// ── Where the year lands (1440 to 1442) ──────────────────────────────────────
+// ── Where the year lands (1440 to 1444) ──────────────────────────────────────
 // fn_year_forecast: the year in three layers (customers won before it, their later orders once won in it, first orders),
 // finished months as they happened, the month under way as sales so far plus the daily forecast. The growth planner below
-// takes its level from the same forecast, and Customers reads its returning months, so there is one forecast.
+// takes its level from the same forecast, Goal & costs plans its months from it, and Customers reads its returning months,
+// so there is one forecast. Ad spend ahead is the ad plan: the confirmed goal's months, the owner's own (year_ad_plan), or
+// the same month last year.
 const V3_YF_Q = (y, x) => (sb, b) => sb.rpc('fn_year_forecast', { p_brand: b, p_year: y, p_spend_x: x })
   .then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
 const v3YfKey = (y, x) => 'year-forecast:' + (y == null ? '' : y) + ':' + x;
 const V3_YF_ADS = [[0.75, '−25%'], [1, 'As last year'], [1.25, '+25%'], [1.5, '+50%']];
+const V3_YF_BASIS = { goal: 'Goal & costs', owner: 'Your plan', last_year: 'Last year', choice: 'Chosen above' };
+const V3_YF_PLATFORM = { meta: 'Meta', google: 'Google', tiktok: 'TikTok', pinterest: 'Pinterest', snapchat: 'Snapchat', microsoft: 'Microsoft' };
+const v3YfPlatform = k => V3_YF_PLATFORM[k] || (String(k).charAt(0).toUpperCase() + String(k).slice(1).replace(/_/g, ' '));
+const V3_YAP_Q = y => (sb, b) => sb.rpc('fn_year_ad_plan', { p_brand: b, p_year: y }).then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
 const V3_YF_LAYERS = [['prior', 'Customers won before the year', 'Won before the year'], ['in_year', 'Repeat orders from customers won in the year', 'Won in the year'], ['new', 'First orders from new customers', 'First orders']];
 const V3_YF_STATE = { done: 'Finished', under_way: 'Under way', ahead: 'Forecast' };
 const v3YfEmpty = r => r.reason === 'short_history' ? 'The year forecast shows once there are 12 months of sales. There ' + (Number(r.months_of_history) === 1 ? 'is 1' : 'are ' + fmtCount(Number(r.months_of_history) || 0)) + ' so far.'
@@ -22773,9 +22821,63 @@ const v3YfEmpty = r => r.reason === 'short_history' ? 'The year forecast shows o
 // likely: the range is within a fifth of the figure either way and at least five past forecasts set it
 const v3YfConf = r => r.early ? 'possible' : Number(r.total.hi) - Number(r.total.lo) <= 0.4 * Number(r.total.sales) && r.record && Number(r.record.tests) >= 5 ? 'likely' : 'probably';
 const v3YfPct = v => v != null && isFinite(Number(v)) && Math.abs(Number(v)) < 0.005 ? '0%' : v3GyPct(v);
+// The ad plan by month and channel. Only months the owner changes are saved as theirs; a month left blank goes back to last year.
+function V3YearAdPlan({ year, onSaved }) {
+  const q = useV3Rows('year-ad-plan:' + year, V3_YAP_Q(year));
+  const D = q.rows && q.rows[0] && q.rows[0].ok ? q.rows[0] : null;
+  const [ed, setEd] = React.useState({});     // { '2027-01-01': { meta: '2500', google: '' } }, the months changed here
+  const [busy, setBusy] = React.useState(false), [err, setErr] = React.useState(null);
+  if (q.err) return <div className="v3-panel-pad"><V3LoadFailed what="The ad plan" onRetry={q.retry}/></div>;
+  if (!q.rows) return <div className="v3-panel-pad" aria-busy="true"><V3SkeletonRows n={4}/></div>;
+  if (!D || !(D.months || []).length) return <p className="v3-panel-note">There are no months ahead to plan in {year}.</p>;
+  const PF = (D.platforms || []).map(x => x.key), ro = !D.can_edit;
+  const num = v => { const t = String(v == null ? '' : v).replace(/[£,\s]/g, ''); return t === '' ? null : Number(t); };
+  const at = (m, k) => ed[m.month] ? ed[m.month][k] : String(Math.round(Number((m.channels[k] || {}).spend) || 0));
+  const blank = m => !!ed[m.month] && PF.every(k => num(ed[m.month][k]) == null);
+  const total = m => blank(m) ? Number(m.last_year) : PF.reduce((t, k) => t + (num(at(m, k)) || 0), 0);
+  const free = D.months.filter(m => m.basis !== 'goal');
+  const put = (m, k, v) => setEd(o => Object.assign({}, o, { [m.month]: Object.assign({}, o[m.month] || PF.reduce((a, c) => Object.assign(a, { [c]: at(m, c) }), {}), { [k]: v }) }));
+  const fill = f => setEd(free.reduce((o, m) => Object.assign(o, { [m.month]: PF.reduce((a, k) => Object.assign(a, { [k]: f(m, k) }), {}) }), {}));
+  const bad = Object.keys(ed).some(mo => PF.some(k => { const n = num(ed[mo][k]); return n != null && !(n >= 0 && n <= 10000000); }));
+  const dirty = Object.keys(ed).length > 0, mine = D.months.some(m => m.basis === 'owner');
+  const save = rows => {
+    const sb = window.FRKL_LIVE && window.FRKL_LIVE.sb, b = window.FRKL_LIVE && window.FRKL_LIVE.brandId;
+    if (!sb || !b || busy) return;
+    setBusy(true); setErr(null);
+    sb.rpc('fn_set_year_ad_plan', { p_brand: b, p_year: year, p_rows: rows }).then(r => {
+      if (r && r.error) setErr(r.error.code === '42501' ? 'Only the owner or an editor can change the ad plan.' : 'The ad plan was not saved.');
+      else if (!r || !r.data || !r.data.ok) setErr('The ad plan was not saved. Check each figure is a number.');
+      else { setEd({}); v3QRefresh(Object.keys(V3_Q).filter(k => /^year-(forecast|ad-plan):/.test(k))); if (onSaved) onSaved(); }
+    }, () => setErr('The ad plan was not saved.')).then(() => setBusy(false));
+  };
+  const rowsOut = () => free.filter(m => (ed[m.month] ? !blank(m) : m.basis === 'owner'))
+    .reduce((a, m) => a.concat(PF.map(k => ({ month: m.month, platform: k, spend: Math.round((num(at(m, k)) || 0) * 100) / 100 }))), []);
+  return (<div className="v3-yap" role="group" aria-label={'Ad plan for ' + year}>
+    <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
+      <thead><tr><th>Ad plan</th>{PF.map(k => <th key={k} className="r">{v3YfPlatform(k)}</th>)}<th className="r">Total</th><th className="r">Last year</th><th>Set by</th></tr></thead>
+      <tbody>{D.months.map(m => { const lock = ro || m.basis === 'goal'; return (<tr key={m.month}><td>{v3Month(m.month)}</td>
+        {PF.map(k => <td key={k} className="r">{lock ? v3GbpRound(Number((m.channels[k] || {}).spend)) : <span className="v3-affix" data-pre={curSym()}>
+          <input className="oi-num" inputMode="decimal" disabled={busy} aria-label={v3YfPlatform(k) + ' ad spend, ' + v3Month(m.month, 'long')} value={at(m, k)} onChange={e => put(m, k, e.target.value)}/></span>}</td>)}
+        <td className="r">{v3GbpRound(total(m))}</td><td className="r">{v3GbpRound(m.last_year)}</td>
+        <td>{ed[m.month] ? (blank(m) ? V3_YF_BASIS.last_year : V3_YF_BASIS.owner) : V3_YF_BASIS[m.basis] || ''}</td></tr>); })}
+        <tr className="tot"><td>Months ahead</td>{PF.map(k => <td key={k} className="r">{v3GbpRound(D.months.reduce((t, m) => t + (m.basis === 'goal' ? Number((m.channels[k] || {}).spend) || 0 : blank(m) ? Number((m.channels[k] || {}).last_year) || 0 : num(at(m, k)) || 0), 0))}</td>)}
+          <td className="r">{v3GbpRound(D.months.reduce((t, m) => t + (m.basis === 'goal' ? Number(m.spend) : total(m)), 0))}</td><td className="r">{v3GbpRound(D.months.reduce((t, m) => t + Number(m.last_year), 0))}</td><td/></tr>
+      </tbody></table></div>
+    {!ro && <div className="v3-panel-pad v3-curve-btns v3-gy-btns">
+      <button type="button" className="v3-btn v3-btn-p v3-btn-sm" disabled={busy || !dirty || bad} onClick={() => save(rowsOut())}>Save ad plan</button>
+      <button type="button" className="v3-btn v3-btn-sm" disabled={busy} onClick={() => fill((m, k) => String(Math.round(Number((m.channels[k] || {}).last_year) || 0)))}>Fill with last year</button>
+      <button type="button" className="v3-btn v3-btn-sm" disabled={busy} onClick={() => fill((m, k) => String(Math.round(Number((D.platforms.find(x => x.key === k) || {}).recent_month) || 0)))}>Fill with the last three months</button>
+      {dirty && <button type="button" className="v3-btn v3-btn-sm" disabled={busy} onClick={() => { setEd({}); setErr(null); }}>Undo changes</button>}
+      {mine && !dirty && <button type="button" className="v3-btn v3-btn-sm" disabled={busy} onClick={() => save([])}>Remove your plan</button>}
+    </div>}
+    {err && <p className="v3-panel-note" role="alert">{err}</p>}
+    {PF.length > 1 && <p className="v3-panel-note">The forecast answers to each month’s total. A pound counts the same in every channel until a test shows one brings in more first orders than another.</p>}
+  </div>);
+}
 function V3YearForecast() {
   const [yr, setYr] = React.useState(null);   // null: next year in December, this year before that (the server's choice)
-  const [x, setX] = React.useState(1);        // ad spend against the same months last year
+  const [x, setX] = React.useState(null);     // null: the ad plan; else ad spend against the same months last year
+  const [plan0, setPlan0] = React.useState(false);   // the ad plan by month, open or not
   const q = useV3Rows(v3YfKey(yr, x), V3_YF_Q(yr, x));
   const F0 = q.rows && q.rows[0] ? q.rows[0] : null;
   const [last, setLast] = React.useState(null);   // the last answer stays on screen while the next one loads
@@ -22817,15 +22919,19 @@ function V3YearForecast() {
   const tests = [3, 6, 12].filter(h => ER[h] && Number(ER[h].n) > 0);
   const EV = F.events || [];
   const evBasis = e => e.basis === 'in_last_year' ? 'In last year’s figures' : e.basis === 'moved' ? 'Moved from ' + v3Month(e.from, 'long') : e.basis === 'added' ? 'Added' : 'Not counted, no sales figure';
-  const recent = Number(AD.recent_month), plan = Number(AD.plan_month), apart = recent > 0 && plan > 0 && Math.abs(plan / recent - 1) > 0.15 && Number(T.months_ahead) > 1;
+  const onPlan = !!AD.has_plan && x == null;
+  const recent = Number(AD.recent_month), plan = Number(AD.plan_month), apart = !onPlan && recent > 0 && plan > 0 && Math.abs(plan / recent - 1) > 0.15 && Number(T.months_ahead) > 1;
+  const SC = F.scores || [];
 
   return (<section className="v3-panel v3-gy" aria-label="Year forecast" aria-busy={busy}>{head}
     <div className="v3-panel-pad v3-gy-ctl">
       {(F.years || []).length > 1 && <div className="v3-field"><span>Year</span>
         <div className="v3-seg" role="group" aria-label="Year">{F.years.map(y => <button type="button" key={y} aria-pressed={(yr == null ? F.year : yr) === y} onClick={() => setYr(y)}>{y}</button>)}</div></div>}
       {Number(T.months_ahead) > 1 && <div className="v3-field"><span>Ad spend</span>
-        <div className="v3-seg" role="group" aria-label="Ad spend against the same months last year">{V3_YF_ADS.map(o => <button type="button" key={o[0]} aria-pressed={x === o[0]} onClick={() => setX(o[0])}>{o[1]}</button>)}</div></div>}
+        <div className="v3-seg" role="group" aria-label="Ad spend against the same months last year">{(AD.has_plan ? [[null, 'Your plan']].concat(V3_YF_ADS) : V3_YF_ADS).map(o => <button type="button" key={o[1]} aria-pressed={x === o[0] || (x == null && !AD.has_plan && o[0] === 1)} onClick={() => setX(o[0] === 1 && !AD.has_plan ? null : o[0])}>{o[1]}</button>)}</div></div>}
+      {Number(T.months_ahead) > 1 && <button type="button" className="v3-btn v3-btn-sm" aria-expanded={plan0} onClick={() => setPlan0(!plan0)}>Ad plan by month</button>}
     </div>
+    {plan0 && Number(T.months_ahead) > 1 && <V3YearAdPlan key={F.year} year={F.year} onSaved={() => setX(null)}/>}
     <div className="v3-home-group" style={{ '--n': tiles.length }}>
       <div className="v3-home-group-h">{F.year}<span>Sales after discounts, refunds and VAT, before the delivery customers pay</span></div>
       <div className="v3-home-tiles">{tiles}</div></div>
@@ -22853,18 +22959,23 @@ function V3YearForecast() {
         <tr className="tot"><td>Sales</td>{LY && <td className="r">{was(LY.sales)}</td>}<td className="r">{v3GbpRound(T.sales)}</td><td className="r"/>{LY && <td className="r">{chg(LY.sales, T.sales)}</td>}</tr>
       </tbody></table></div>
     <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
-      <thead><tr><th>Month</th>{mixed && <th>Status</th>}<th className="r">Sales</th>{LY && <th className="r">Last year</th>}{LY && <th className="r">Change</th>}<th className="r">Ad spend</th>{T.profit != null && <th className="r">Profit after ads</th>}</tr></thead>
+      <thead><tr><th>Month</th>{mixed && <th>Status</th>}<th className="r">Sales</th>{LY && <th className="r">Last year</th>}{LY && <th className="r">Change</th>}<th className="r">Ad spend</th>{onPlan && <th>Ad spend from</th>}{T.profit != null && <th className="r">Profit after ads</th>}</tr></thead>
       <tbody>{M.map(m => (<tr key={m.month}><td>{v3Month(m.month)}</td>{mixed && <td>{V3_YF_STATE[m.state]}</td>}<td className="r">{gbp(m, m.sales)}</td>
           {LY && <td className="r">{m.ly == null ? FMT_NONE : lyExact(m) ? fmtMoney(m.ly) : v3GbpRound(m.ly)}</td>}{LY && <td className="r">{chg(m.ly, m.sales)}</td>}
-          <td className="r">{gbp(m, m.spend)}</td>{T.profit != null && <td className="r">{gbp(m, m.profit)}</td>}</tr>))}
+          <td className="r">{gbp(m, m.spend)}</td>{onPlan && <td>{V3_YF_BASIS[m.spend_basis] || ''}</td>}{T.profit != null && <td className="r">{gbp(m, m.profit)}</td>}</tr>))}
       </tbody></table></div>
     {EV.length > 0 && <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
       <thead><tr><th>Sales on the calendar</th><th>Month</th><th>In the forecast</th><th className="r">Sales</th></tr></thead>
       <tbody>{EV.map((e, i) => (<tr key={i}><td>{e.title}</td><td>{v3Month(e.month, 'long')}</td><td>{evBasis(e)}</td><td className="r">{e.sales != null ? v3GbpRound(e.sales) : FMT_NONE}</td></tr>))}</tbody></table></div>}
+    {SC.length > 0 && <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
+      <thead><tr><th>Saved forecasts</th><th>Saved on</th><th className="r">Forecast</th><th className="r">Sold</th><th className="r">Sold against forecast</th><th className="r">Ads against plan</th></tr></thead>
+      <tbody>{SC.map(c => (<tr key={c.month + c.saved}><td>{v3Month(c.month, 'long')}</td><td>{v3Day(c.saved)}</td><td className="r">{v3GbpRound(c.forecast)}</td><td className="r">{fmtMoney(c.sold)}</td>
+        <td className="r">{chg(c.forecast, c.sold)}</td><td className="r">{chg(c.spend_plan, c.spend_made)}</td></tr>))}</tbody></table></div>}
     {tests.length > 0 && <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
       <thead><tr><th>Past forecasts against what happened</th><th className="r">Forecasts tested</th><th className="r">Usual miss</th></tr></thead>
       <tbody>{tests.map(h => (<tr key={h}><td>{h} months ahead</td><td className="r">{fmtCount(ER[h].n)}</td><td className="r">{fmtPctN(ER[h].rms)} either way</td></tr>))}</tbody></table></div>}
     <div className="v3-gy-notes">
+      {!SC.length && F.saved_on && <p className="v3-panel-note">The forecast is saved every week. The one from {v3Day(F.saved_on)} is scored when {v3Month(F.origin, 'long')} closes.</p>}
       {tests.length > 0 && <p className="v3-panel-note">Each past forecast uses only what was known on its day, with the ad spend that followed.</p>}
       {F.early && <p className="v3-panel-note">There are {fmtCount(F.months_of_history)} months of sales so far, so the pattern of the year rests on one year and the range is wider.</p>}
       {AD.source !== 'measured' && <p className="v3-panel-note">How first orders answer to ad spend is not measured for this brand yet, so the ad spend choices use a typical response.</p>}
@@ -23490,7 +23601,7 @@ function V3Growth() {
 
     {peakOn && (<section className="v3-panel" aria-label="Peak month">
       <div className="v3-panel-head"><h2>Peak month</h2><span className="v3-muted">{peakName}</span>
-        <V3Conf state="probably" detail="From the plan for the quarter: your own busy and quiet months, returning customers at their recent rate, and new-customer sales that rise with spend as your own months show. Last year’s figures are what you actually spent and the new customers you won."/></div>
+        <V3Conf state="probably" detail="From the plan for the quarter: your own busy and quiet months, what returning customers are due to spend, and new-customer sales that rise with spend as your own months show. Last year’s figures are what you actually spent and the new customers you won."/></div>
       <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows">
         <thead><tr><th><span className="v3-sr-only">Figure</span></th>{ly && <th className="r">Last {peakName}</th>}<th className="r">{confOn ? 'Re-worked plan' : 'Plan'}</th>{gk && <th className="r">Goal</th>}</tr></thead>
         <tbody>{peakRows.map(r => (<tr key={r.k}><td>{r.k}</td>{ly && <td className="r">{r.ly != null ? r.ly : FMT_NONE}</td>}<td className="r">{r.pl}</td>{gk && <td className="r">{r.go}</td>}</tr>))}</tbody>
@@ -25571,7 +25682,7 @@ function V3Products() {
 // on file and repeat orders from customers still to be won, and the last 12 months against the forecast made a year ago.
 function v3MonthAdd(iso, n) { const d = new Date(String(iso).slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); }
 function V3ReturningBaseline() {
-  const q = useV3Rows(v3YfKey(null, 1), V3_YF_Q(null, 1));
+  const q = useV3Rows(v3YfKey(null, null), V3_YF_Q(null, null));
   const F = q.rows && q.rows[0] ? q.rows[0] : null;
   const head = <div className="v3-panel-head"><h2>Returning customers, next six months</h2><span className="v3-muted">From the year forecast</span>
     {F && F.ok && <V3Conf state={v3YfConf(F)} detail="Built from your own customers: what people who had bought as often and as lately as yours went on to spend, corrected by how past forecasts did."/>}</div>;
@@ -25595,7 +25706,7 @@ function V3ReturningBaseline() {
   const rows = [
     ['Next six months', v3GbpRound(file + win), v3GbpRound(Math.min.apply(null, each)) + ' to ' + v3GbpRound(Math.max.apply(null, each)) + ' a month'],
     ['From customers on file', v3GbpRound(file), 'Before anyone new buys'],
-    ['From customers still to win', v3GbpRound(win), 'Second and later orders, with ads as last year'],
+    ['From customers still to win', v3GbpRound(win), F.ads && F.ads.has_plan ? 'Second and later orders, on your ad plan' : 'Second and later orders, with ads as last year'],
     then != null && ['Last 12 months, forecast a year earlier', v3GbpRound(then), ''],
     ['Last 12 months, spent', fmtMoney(spent), then != null ? v3YfPct(spent / then - 1) + ' on the forecast' : ''],
   ].filter(Boolean);
@@ -29261,7 +29372,7 @@ function v3ModelGoalGap(goalMonths, paceMonths, goal, pace, info) {
     opening: <>{info.held ? 'At the ad budget that still pays on a first order' : 'With ' + info.adsNear} the quarter lands at about {v3About(pace)}; your goal is {fmtMoney(goal)}, {fmtMoney(goal - pace)} more.</>,
     closing: info.dCam != null ? <> The extra ads bring that much more in sales but {info.dCam >= 0 ? fmtMoney(info.dCam) + ' more' : fmtMoney(-info.dCam) + ' less'} profit after ads{info.dCam < 0 ? ': past a point, each extra £1 of ads costs more than the sales it brings keep' : ''}.</> : null,
     rows: rows.map(r => [gpMonthName(r.iso), r.ps, r.gs, v => fmtMoney(v), null]),
-    note: 'Both are the plan for the quarter: your own busy and quiet months, returning customers at their recent rate, and new-customer sales that rise with ad spend. ' + (info.held ? 'The plan holds ads where a first order still pays for the new customer it buys' : 'The plan holds ' + info.adsNear) + '; the goal spends what it takes to reach the target.',
+    note: 'Both are the plan for the quarter: your own busy and quiet months, what returning customers are due to spend, and new-customer sales that rise with ad spend. ' + (info.held ? 'The plan holds ads where a first order still pays for the new customer it buys' : 'The plan holds ' + info.adsNear) + '; the goal spends what it takes to reach the target.',
   };
 }
 const V3_GOAL_NR_Q = (start, today) => (sb, b) => sb.from('vw_daily_new_vs_returning').select('order_date,customer_type,orders,net_revenue')
