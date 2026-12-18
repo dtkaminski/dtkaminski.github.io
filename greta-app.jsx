@@ -22088,7 +22088,8 @@ function V3HomeNowWhat() {
         {a.said && <span className="w">Answers: {a.said}</span>}
         {m.first_step && <dl className="v3-hj-prep"><div><dt>First step</dt><dd>{m.first_step}</dd></div>
           {pr && pr.days && <div><dt>Read</dt><dd>{pr.read_on ? v3Day(String(pr.read_on).slice(0, 10)) : pr.days + ' days after it starts'}</dd></div>}
-          {w.then && <div><dt>Then</dt><dd>{v3NwLead(w.then.title) || v3KeyWords(w.then.external_id)}</dd></div>}</dl>}
+          {w.then && <div><dt>Then</dt><dd>{v3NwLead(w.then.title) || v3KeyWords(w.then.external_id)}</dd></div>}
+          {w.because && w.because.said && <div><dt>Cause</dt><dd>{(w.because.gap && w.because.gap !== a.said ? w.because.gap + ' ' : '') + w.because.said}</dd></div>}</dl>}
         <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, ext)}>Root cause and test design</button></div>
       </div></div>
       <div className="r">
