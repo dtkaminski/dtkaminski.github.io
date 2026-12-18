@@ -11601,7 +11601,7 @@ function v3BoardLoad(){
     .eq('brand_id', b).order(byRank ? 'board_rank' : 'cm_gbp', byRank ? { ascending: true } : { ascending: false, nullsFirst: false });
   // 0991: the unpriced lane rides on Today's call; without it, one read of the view
   const askLane = () => sb.from('vw_brand_action_unpriced')
-    .select('external_id,description,priority,category,origin,step1,playbook,days_open,rung,lane,lane_kind,lane_said,due_on,days_to_due,lane_rank,anatomy_category,evidence_reasons,gbp_at_stake,lane_check')
+    .select('external_id,description,priority,category,origin,step1,playbook,days_open,rung,lane,lane_kind,lane_said,due_on,days_to_due,lane_rank,anatomy_category,evidence_reasons,gbp_at_stake,lane_check,worth')
     .eq('brand_id', b).order('lane_rank', { ascending: true })
     .then(r => (r && !r.error && Array.isArray(r.data)) ? r.data : [], () => []);
   // 0926: the board from Today's one call when it has rows, else the live read
@@ -11878,7 +11878,7 @@ function V3UnpricedLane({ compact }) {
                   {conf ? ', ' + V3_CONF[conf].label.toLowerCase() : ''}
                 </span>
               </span>
-              <span className="v3-rank-gbp"><span className="v3-rank-per">{r.due_on ? v3DueWords(r, true) : 'no figure'}</span></span>
+              <span className="v3-rank-gbp"><span className="v3-rank-per">{r.due_on ? v3DueWords(r, true) : v3HasRange(r.worth) ? v3RangeEnd(r.worth.lo) + ' to ' + v3RangeEnd(r.worth.hi) : 'no figure'}</span></span>
             </button>
             {/* 1110: the one decision path for a move (fn_action_decide) */}
             <V3MoveDecide row={r} small/>
@@ -11977,7 +11977,7 @@ function V3ActionBoard(){
         {cats.map(c => (<button key={c} type="button" role="tab" aria-selected={cat === c} className={'v3-tab' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>
           {v3CategoryWords(c)} <span className="v3-tab-n">{rows.filter(r => r.category === c).length}</span></button>))}
         {laneAll.length > 0 && <button type="button" role="tab" aria-selected={cat === 'none'} className={'v3-tab' + (cat === 'none' ? ' on' : '')} onClick={() => setCat('none')}>
-          No figure <span className="v3-tab-n">{laneAll.length}</span></button>}
+          Not ranked <span className="v3-tab-n">{laneAll.length}</span></button>}
       </div>
       <table className="v3-home-table v3-acts-table">
         <thead><tr><th>Action</th><th>Area</th><th className="r">Worth</th><th>Confidence</th>{owners && <th>Owner</th>}<th>Status</th><th><span className="v3-sr-only">Open</span></th></tr></thead>
@@ -11995,7 +11995,7 @@ function V3ActionBoard(){
           {unverRows.some(isSmall) && <tr className="v3-acts-foot"><td colSpan={7}>
             <button type="button" className="v3-panel-link" aria-expanded={showSmall} onClick={() => setShowSmall(s => !s)}>{showSmall ? 'Hide' : 'Show'} {unverRows.filter(isSmall).length} smaller</button>
             <span className="v3-muted">Each under {v3GbpRound(floor)} a month</span></td></tr>}
-          {lane.length > 0 && group('No figure yet', lane.length)}
+          {lane.length > 0 && group('Not ranked', lane.length, 'No single figure to rank these by.')}
           {lane.map(line)}
         </tbody>
       </table>
@@ -17563,6 +17563,9 @@ function v3PlainAction(row){
     return P('Cut all your ads to ' + x[1] + ' a week for the rest of ' + x[2],
       was ? 'Your ads ran at ' + was[1] + ' in the last 7 days' + (was[2] ? ' (' + was[2] + ')' : '') + (times ? ', ' + times + ' times that' : '') + '.' + (holds ? ' ' + holds : '') + (plans ? ' ' + plans : '') : raw);
   }
+  // 1445: a spend step reads as its move. The tracking note opens its paragraph, so the list called it "Check the tracking first"
+  if (id.startsWith('spend-step-') && (x = m(/(Move \S*[\d,]+ a month from .+? to .+?) and read two weeks\./) || m(/(Raise .+? budget by a fifth \(\S*[\d,]+ a month\))[^.]*? and read two weeks\./)))
+    return P(x[1], raw.replace(x[0], '').replace(/\s{2,}/g, ' ').trim());
   // site-funnel-weakstep led with its evidence and no instruction ("About 13% fewer of your visits end in an order")
   if (id === 'site-funnel-weakstep') {
     const step = (m(/The step losing most is ([^.]+)\./) || [])[1], gap = m(/^((?:About )?\d+% fewer of your visits end in an order than on your full-price weeks) \(([\d.]+%) against ([\d.]+%)/);
@@ -20712,6 +20715,8 @@ function V3HomeDrawer({ row, why, closes, closesTo, startMode, onClose }) {
       <h2 className="v3-drawer-t">{v3SplitTitle(pa.title)[0]}</h2>
       <dl className="v3-drawer-facts">
         {gbp > 0 && <div><dt>{isStock ? 'Protects' : row.money_is_sales ? 'Worth, in sales' : 'Worth'}</dt><dd>{v3GbpRound(gbp)}{v3Per(row)}</dd></div>}
+        {!(gbp > 0) && v3HasRange(row.worth) && <div><dt>Worth</dt><dd>{v3RangeEnd(row.worth.lo)} to {v3RangeEnd(row.worth.hi)} a month</dd></div>}
+        {!(gbp > 0) && v3HasRange(row.worth) && <div><dt>Middle</dt><dd>{v3RangeEnd(row.worth.mid)} a month</dd></div>}
         {sure && <div><dt>Confidence</dt><dd><V3Conf state={sure}/></dd></div>}
         {row.due_on && <div><dt>Due</dt><dd>{v3Day(String(row.due_on).slice(0, 10))}</dd></div>}
       </dl>
@@ -20744,6 +20749,9 @@ function V3HomeDrawer({ row, why, closes, closesTo, startMode, onClose }) {
     </aside>
   </div>);
 }
+// 1445: a step whose worth runs either side of nothing shows its range (fn__ad_step_worth), to the nearest £10
+const v3RangeEnd = v => { const n = Math.abs(Number(v)) < 1000 ? Math.round(Number(v) / 10) * 10 : Number(v); return (n > 0 ? '+' : '') + v3GbpRound(n); };
+const v3HasRange = w => !!(w && w.lo != null && w.hi != null && w.mid != null);
 function V3HomeRow({ row, first, bmRow, onOpen, rank, wide, owners, onPage, gca, because }) {
   const ext = row.external_id;
   const ex = v3MoveExtra(ext);
@@ -20837,6 +20845,7 @@ function V3HomeRow({ row, first, bmRow, onOpen, rank, wide, owners, onPage, gca,
     {/* a one-off says "once" by the figure and when under it: "£96 once, over the peak" ran 142px under the
         confidence pill in a 112px cell at 1024 (18 Nov) */}
     <td className="v3-home-worth" data-k="Worth">{gbp > 0 ? <><b>{v3GbpRound(gbp)}{v3Once(row) ? ' once' : v3Per(row)}</b>{v3Once(row) ? <small>{v3OnceOver(row.money_basis).replace(/^once,\s*/, '')}</small> : null}{isStock ? <small>protected</small> : row.money_is_sales ? <small>in sales</small> : null}</>
+      : v3HasRange(row.worth) ? <><b>{v3RangeEnd(row.worth.lo)} to</b><b>{v3RangeEnd(row.worth.hi)}</b><small>a month</small></>
       : wide && due ? <><b>{v3Day(due)}</b><small>due</small></> : wide ? <small>No figure</small> : '–'}</td>
     <td className="v3-home-basis" data-k="Confidence">{sure ? <V3Conf state={sure} detail={v3SureWhy(row, sure)}/> : '–'}</td>
     {gca && (() => { const c = v3RowCheck(ext, ex);
@@ -21763,7 +21772,10 @@ function v3HomeGoPart(arm) { try { window.dispatchEvent(new CustomEvent('v3-hj-p
 
 // Diagnosis (1389 to 1391): the brand read top-down in one order, then each finding with its cause and the rows
 // that answer it. fn_home_diagnosis returns the stored read; without it, or without a plan, the panel is not shown.
-const V3_DX_FRAME = { volume: ['Volume', 'warn'], efficiency: ['Efficiency', 'bad'], both: ['Volume and efficiency', 'bad'], none: ['None at the top', 'good'] };
+const V3_DX_FRAME = { volume: ['Volume', 'warn'], efficiency: ['Efficiency', 'bad'], both: ['Volume and efficiency', 'bad'], none: ['None in 30 days', 'good'] };
+// 1446: the quarter against its goal comes before the 30 days; while it is short, a clean 30 days is not a green light
+const V3_DX_QUARTER = { short: ['Short of goal', 'bad'], ahead: ['Ahead of goal', 'good'], on_course: ['On course', 'good'], no_goal: ['No goal confirmed', 'neutral'] };
+const v3DxFrame = (frame, quarter) => (frame === 'none' && quarter && quarter.state === 'short' ? [V3_DX_FRAME.none[0], 'neutral'] : V3_DX_FRAME[frame]);
 const V3_DX_MOTION = { acquisition: ['New customers', 'warn'], retention: ['Returning customers', 'warn'], both: ['New and returning', 'bad'], neither: ['On plan', 'good'] };
 const V3_DX_ROOM = { open: ['Open', 'good'], stepped: ['In steps', 'warn'], none: ['None', 'bad'], unknown: ['Not known', 'neutral'] };
 const V3_DX_TRUST = { ok: ['Good', 'good'], channels_weak: ['Channel credit weak', 'warn'], stale: ['Stale', 'bad'] };
@@ -21784,13 +21796,13 @@ function V3HomeDiagnosis() {
   if (!d || d.state !== 'ok' || !Array.isArray(d.findings)) return null;
   const M = (L && L.metrics) || {};
   const causeOf = f => { const k = f.walk && f.walk.cause; return k ? (V3_DX_CAUSE[k] || (M[k] && M[k].label) || v3KeyWords(k)) : ''; };
-  const cells = [['Kind of gap', V3_DX_FRAME[d.frame]], ['Customers', V3_DX_MOTION[d.motion]], ['Room to spend', V3_DX_ROOM[d.room]], ['Data', V3_DX_TRUST[d.trust]]].filter(x => x[1]);
+  const cells = [['Quarter', d.quarter && V3_DX_QUARTER[d.quarter.state]], ['Kind of gap', v3DxFrame(d.frame, d.quarter)], ['Customers', V3_DX_MOTION[d.motion]], ['Room to spend', V3_DX_ROOM[d.room]], ['Data', V3_DX_TRUST[d.trust]]].filter(x => x[1]);
   const lead = d.findings.filter(f => f.level !== 'measure');
   const fs = all || lead.length === 0 ? d.findings : lead;
   const pct = x => Math.round(Number(x) * 100) + '%';
   return (<section className="v3-panel v3-hj-dx" aria-label="Diagnosis">
     <div className="v3-panel-head"><h2>Diagnosis</h2><span className="v3-muted">{d.from && d.to ? v3DateSpan(String(d.from).slice(0, 10), String(d.to).slice(0, 10)) + ', against the plan' : ''}</span></div>
-    <div className="v3-hj-dxstrip">{cells.map(x => <div key={x[0]}><span className="v3-db-lab">{x[0]}</span><span className={'v3-pill ' + V3_PILL_KIND[x[1][1]]}>{x[1][0]}</span></div>)}</div>
+    <div className="v3-hj-dxstrip" style={{ '--n': cells.length }}>{cells.map(x => <div key={x[0]}><span className="v3-db-lab">{x[0]}</span><span className={'v3-pill ' + V3_PILL_KIND[x[1][1]]}>{x[1][0]}</span></div>)}</div>
     {d.said && <p className="v3-panel-note">{d.said}</p>}
     <div className="v3-hj-scroll"><div className="v3-hj-ptable">
       <div className="v3-hj-phead"><span>Finding</span><span>Gap</span><span>Cause</span><span>Rows that answer it</span></div>
@@ -22120,7 +22132,8 @@ function V3HomeNowWhat() {
     <div className="v3-hj-dxstrip">
       <div><span className="v3-db-lab">Plan</span><span className={'v3-pill ' + V3_PILL_KIND[P[1]]}>{P[0]}</span></div>
       {plan.to && <div><span className="v3-db-lab">Plan ends</span><span className="f">{v3Day(String(plan.to).slice(0, 10))}</span></div>}
-      {w.frame && V3_DX_FRAME[w.frame] && <div><span className="v3-db-lab">Kind of gap</span><span className={'v3-pill ' + V3_PILL_KIND[V3_DX_FRAME[w.frame][1]]}>{V3_DX_FRAME[w.frame][0]}</span></div>}
+      {w.quarter && V3_DX_QUARTER[w.quarter.state] && w.quarter.state !== 'no_goal' && <div><span className="v3-db-lab">Quarter</span><span className={'v3-pill ' + V3_PILL_KIND[V3_DX_QUARTER[w.quarter.state][1]]}>{V3_DX_QUARTER[w.quarter.state][0]}</span></div>}
+      {w.frame && V3_DX_FRAME[w.frame] && <div><span className="v3-db-lab">Kind of gap</span><span className={'v3-pill ' + V3_PILL_KIND[v3DxFrame(w.frame, w.quarter)[1]]}>{V3_DX_FRAME[w.frame][0]}</span></div>}
     </div>
     {w.gated && V3_NW_GATE[w.gated] && <p className="v3-panel-note">{V3_NW_GATE[w.gated]}</p>}
     <div className="v3-hj-week">
@@ -22131,11 +22144,13 @@ function V3HomeNowWhat() {
         {m.first_step && <dl className="v3-hj-prep"><div><dt>First step</dt><dd>{m.first_step}</dd></div>
           {pr && pr.days && <div><dt>Read</dt><dd>{pr.read_on ? v3Day(String(pr.read_on).slice(0, 10)) : pr.days + ' days after it starts'}</dd></div>}
           {w.then && <div><dt>Then</dt><dd>{v3NwLead(w.then.title) || v3KeyWords(w.then.external_id)}</dd></div>}
+          {w.then && v3HasRange(w.then.worth) && <div><dt>Worth</dt><dd>{v3RangeEnd(w.then.worth.lo)} to {v3RangeEnd(w.then.worth.hi)} a month, {v3RangeEnd(w.then.worth.mid)} in the middle</dd></div>}
           {w.because && w.because.said && <div><dt>Cause</dt><dd>{(w.because.gap && w.because.gap !== a.said ? w.because.gap + ' ' : '') + w.because.said}</dd></div>}</dl>}
         <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, ext)}>Root cause and test design</button></div>
       </div></div>
       <div className="r">
-        <div className="worth">{m.gbp != null && Number(m.gbp) > 0 ? <><span className="f">{v3Gbp(m.gbp)}</span><span className="v3-muted">a month</span></> : <span className="v3-muted">No figure</span>}</div>
+        <div className="worth">{m.gbp != null && Number(m.gbp) > 0 ? <><span className="f">{v3Gbp(m.gbp)}</span><span className="v3-muted">a month</span></>
+          : v3HasRange(m.worth) ? <><span className="f">{v3RangeEnd(m.worth.lo)} to {v3RangeEnd(m.worth.hi)}</span><span className="v3-muted">a month</span></> : <span className="v3-muted">No figure</span>}</div>
         {m.taken_on && mode === 'open' && <span className="v3-pill v3-pill-none">{'Taken on' + (m.due_on ? ', due ' + v3DowDay(String(m.due_on).slice(0, 10)) : '')}</span>}
         {mode === 'open' && <div className="v3-hj-btns">
           {!m.taken_on && <button type="button" className="v3-btn v3-db-apply" disabled={st.busy} onClick={() => takeOn('You')}>{st.busy ? 'Saving' : 'Take it on'}</button>}
@@ -22159,10 +22174,14 @@ function V3TodayLead() {
   const board = useV3Board();
   const gc = useV3GoalCheck();
   const d = (typeof window !== 'undefined' && window.GRETA_HEADLINE) || {};
+  // 1446: a confirmed quarter goal leads the page; with none to read, the goal panel keeps its place under Now what
+  const g = q.rows && q.rows[0], lead = !q.err && (!g || (g.confirmed && g.forecast != null));
+  const goal = <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>;
   return (<div className="v3-home v3-hj">
     <V3MorningAlerts/>
     <V3SetupChecklist/>
     <V3FixFirst kick="Fix this first"/>
+    {lead && goal}
     <V3HomeWhat/>
     <div className="v3-hj-eyebrow">So what</div>
     <V3HomeDiagnosis/>
@@ -22171,7 +22190,7 @@ function V3TodayLead() {
     <V3BusinessState part="signs"/>
     <div className="v3-hj-eyebrow">Now what</div>
     <V3HomeNowWhat/>
-    <V3HomeGoalStrip q={q} gc={gc} unreported={d.unreported_spend} board={board}/>
+    {!lead && goal}
     <V3HomeThisWeek q={q} board={board}/>
     <V3HomeRunning board={board}/>
     <div className="v3-hj-eyebrow">Anatomy</div>
