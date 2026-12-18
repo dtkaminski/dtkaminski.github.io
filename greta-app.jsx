@@ -22143,8 +22143,10 @@ function V3HomeNowWhat() {
         {a.said && <span className="w">Answers: {a.said}</span>}
         {m.first_step && <dl className="v3-hj-prep"><div><dt>First step</dt><dd>{m.first_step}</dd></div>
           {pr && pr.days && <div><dt>Read</dt><dd>{pr.read_on ? v3Day(String(pr.read_on).slice(0, 10)) : pr.days + ' days after it starts'}</dd></div>}
-          {w.then && <div><dt>Then</dt><dd>{v3NwLead(w.then.title) || v3KeyWords(w.then.external_id)}</dd></div>}
+          {w.then && <div><dt>Then</dt><dd>{v3PlainAction({ external_id: w.then.external_id, description: w.then.title }).title || v3KeyWords(w.then.external_id)}{Number(w.then.gbp) > 0 ? ', ' + v3GbpRound(w.then.gbp) + ' a month' : ''}</dd></div>}
           {w.then && v3HasRange(w.then.worth) && <div><dt>Worth</dt><dd>{v3RangeEnd(w.then.worth.lo)} to {v3RangeEnd(w.then.worth.hi)} a month, {v3RangeEnd(w.then.worth.mid)} in the middle</dd></div>}
+          {/* 1448: an ad move that probably loses money never comes next; Home names it, since the cause below points at it */}
+          {w.passed_over && v3HasRange(w.passed_over.worth) && <div><dt>Test only</dt><dd>{v3PlainAction({ external_id: w.passed_over.external_id, description: w.passed_over.title }).title}, {v3RangeEnd(w.passed_over.worth.lo)} to {v3RangeEnd(w.passed_over.worth.hi)} a month</dd></div>}
           {w.because && w.because.said && <div><dt>Cause</dt><dd>{(w.because.gap && w.because.gap !== a.said ? w.because.gap + ' ' : '') + w.because.said}</dd></div>}</dl>}
         <div><button type="button" className="v3-btn v3-btn-q" onClick={() => window.__oiGo && window.__oiGo('actions', null, ext)}>Root cause and test design</button></div>
       </div></div>
