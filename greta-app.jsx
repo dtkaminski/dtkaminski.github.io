@@ -22757,6 +22757,121 @@ function v3GyRange(k, l) {
   return [Math.min(b * 0.8, p), top * 1.25];
 }
 const v3GyList = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+// ── Where the year lands (1440 to 1442) ──────────────────────────────────────
+// fn_year_forecast: the year in three layers (customers won before it, their later orders once won in it, first orders),
+// finished months as they happened, the month under way as sales so far plus the daily forecast. The growth planner below
+// takes its level from the same forecast, and Customers reads its returning months, so there is one forecast.
+const V3_YF_Q = (y, x) => (sb, b) => sb.rpc('fn_year_forecast', { p_brand: b, p_year: y, p_spend_x: x })
+  .then(r => ({ data: r && r.data ? [r.data] : [], error: r ? r.error : null }));
+const v3YfKey = (y, x) => 'year-forecast:' + (y == null ? '' : y) + ':' + x;
+const V3_YF_ADS = [[0.75, '−25%'], [1, 'As last year'], [1.25, '+25%'], [1.5, '+50%']];
+const V3_YF_LAYERS = [['prior', 'Customers won before the year', 'Won before the year'], ['in_year', 'Repeat orders from customers won in the year', 'Won in the year'], ['new', 'First orders from new customers', 'First orders']];
+const V3_YF_STATE = { done: 'Finished', under_way: 'Under way', ahead: 'Forecast' };
+const v3YfEmpty = r => r.reason === 'short_history' ? 'The year forecast shows once there are 12 months of sales. There ' + (Number(r.months_of_history) === 1 ? 'is 1' : 'are ' + fmtCount(Number(r.months_of_history) || 0)) + ' so far.'
+  : r.reason === 'few_orders' ? 'The year forecast shows once there are 12 months with at least 20 orders each.'
+  : 'The year forecast is worked out overnight. It is not ready for this brand yet.';
+// likely: the range is within a fifth of the figure either way and at least five past forecasts set it
+const v3YfConf = r => r.early ? 'possible' : Number(r.total.hi) - Number(r.total.lo) <= 0.4 * Number(r.total.sales) && r.record && Number(r.record.tests) >= 5 ? 'likely' : 'probably';
+const v3YfPct = v => v != null && isFinite(Number(v)) && Math.abs(Number(v)) < 0.005 ? '0%' : v3GyPct(v);
+function V3YearForecast() {
+  const [yr, setYr] = React.useState(null);   // null: next year in December, this year before that (the server's choice)
+  const [x, setX] = React.useState(1);        // ad spend against the same months last year
+  const q = useV3Rows(v3YfKey(yr, x), V3_YF_Q(yr, x));
+  const F0 = q.rows && q.rows[0] ? q.rows[0] : null;
+  const [last, setLast] = React.useState(null);   // the last answer stays on screen while the next one loads
+  React.useEffect(() => { if (F0 && F0.ok) setLast(F0); }, [F0]);
+  const F = F0 && F0.ok ? F0 : last, busy = !F0 && !q.err;
+  const head = <div className="v3-panel-head"><h2>Year forecast</h2>
+    {F && <span className="v3-muted">Jan to Dec {F.year}</span>}
+    {F && <V3Conf state={v3YfConf(F)} detail="Built from your own orders: what customers spend by how often and how lately they have bought, how first orders have answered to ad spend, and last year’s months."/>}</div>;
+  if (q.err && !last) return (<section className="v3-panel" aria-label="Year forecast">{head}
+    <div className="v3-panel-pad"><V3LoadFailed what="The year forecast" onRetry={q.retry}/></div></section>);
+  if (!F && F0) return (<section className="v3-panel" aria-label="Year forecast">{head}<p className="v3-panel-note">{v3YfEmpty(F0)}</p></section>);
+  if (!F) return (<section className="v3-panel" aria-label="Year forecast">{head}
+    <div className="v3-panel-pad" aria-busy="true"><V3SkeletonRows n={4}/></div></section>);
+
+  const T = F.total, LY = F.last_year || null, AD = F.ads || {}, LA = F.layers || {}, prev = Number(F.year) - 1;
+  const done = Number(T.done) > 0, chg = (a, b) => a != null && Number(a) > 0 && b != null ? v3YfPct(Number(b) / Number(a) - 1) : FMT_NONE;
+  const was = v => LY && LY.estimate ? v3GbpRound(v) : fmtMoney(v);
+  const gap = F.goal ? Number(T.sales) - Number(F.goal.sales) : null;
+  const tiles = [
+    <V3HomeTile key="s" k="Sales" v={v3GbpRound(T.sales)} delta={v3GbpRound(T.lo) + ' to ' + v3GbpRound(T.hi)}/>,
+    done && <V3HomeTile key="d" k="Sold so far" v={fmtMoney(T.done)} delta={'to ' + v3Day(F.as_of)}/>,
+    LY && <V3HomeTile key="l" k="On last year" v={v3YfPct(Number(T.sales) / Number(LY.sales) - 1)} delta={was(LY.sales) + (LY.estimate ? ' expected in ' : ' in ') + prev}/>,
+    F.goal && <V3HomeTile key="g" k="Sales goal" v={fmtMoney(F.goal.sales)} cls={gap < 0 ? 'v3-down' : 'v3-up'} delta={v3GbpRound(Math.abs(gap)) + (gap < 0 ? ' short' : ' over')}/>,
+    T.profit != null && <V3HomeTile key="p" k="Profit after ads" v={v3GbpRound(T.profit)} delta={fmtPctN(Number(T.profit) / Number(T.sales)) + ' of sales'}/>,
+    <V3HomeTile key="a" k="Ad spend" v={v3GbpRound(T.spend)} delta={v3GbpRound(AD.plan_month) + ' a month' + (done ? ' from here' : '')}/>,
+  ].filter(Boolean);
+  const M = (F.months || []).map(m => Object.assign({}, m, { ly: m.ly_sales }));
+  const mixed = M.some(m => m.state === 'done') && M.some(m => m.state !== 'done');
+  const col = { prior: PAL.ret, in_year: palAlpha(PAL.ret, 0.45), new: PAL.nw };
+  const exact = m => m.state === 'done', gbp = (m, v) => v == null ? FMT_NONE : exact(m) ? fmtMoney(v) : v3GbpRound(v);
+  const lyExact = m => !(LY && LY.estimate) || String(m.month).slice(5, 7) !== String(F.origin).slice(5, 7);
+  const tip = ({ active, payload }) => { if (!active || !payload || !payload.length) return null; const m = payload[0].payload;
+    return (<div className="v3-tip"><b>{v3Month(m.month, 'long')}</b>
+      <span>Sales <em>{gbp(m, m.sales)}</em></span>
+      {V3_YF_LAYERS.map(l => <span key={l[0]}>{l[2]} <em>{gbp(m, m[l[0]])}</em></span>)}
+      {m.ly != null && <span>Last year <em>{lyExact(m) ? fmtMoney(m.ly) : v3GbpRound(m.ly)}</em></span>}
+      <span>Ad spend <em>{gbp(m, m.spend)}</em></span></div>); };
+  const ER = (F.record && F.record.errors) || {};
+  const tests = [3, 6, 12].filter(h => ER[h] && Number(ER[h].n) > 0);
+  const EV = F.events || [];
+  const evBasis = e => e.basis === 'in_last_year' ? 'In last year’s figures' : e.basis === 'moved' ? 'Moved from ' + v3Month(e.from, 'long') : e.basis === 'added' ? 'Added' : 'Not counted, no sales figure';
+  const recent = Number(AD.recent_month), plan = Number(AD.plan_month), apart = recent > 0 && plan > 0 && Math.abs(plan / recent - 1) > 0.15 && Number(T.months_ahead) > 1;
+
+  return (<section className="v3-panel v3-gy" aria-label="Year forecast" aria-busy={busy}>{head}
+    <div className="v3-panel-pad v3-gy-ctl">
+      {(F.years || []).length > 1 && <div className="v3-field"><span>Year</span>
+        <div className="v3-seg" role="group" aria-label="Year">{F.years.map(y => <button type="button" key={y} aria-pressed={(yr == null ? F.year : yr) === y} onClick={() => setYr(y)}>{y}</button>)}</div></div>}
+      {Number(T.months_ahead) > 1 && <div className="v3-field"><span>Ad spend</span>
+        <div className="v3-seg" role="group" aria-label="Ad spend against the same months last year">{V3_YF_ADS.map(o => <button type="button" key={o[0]} aria-pressed={x === o[0]} onClick={() => setX(o[0])}>{o[1]}</button>)}</div></div>}
+    </div>
+    <div className="v3-home-group" style={{ '--n': tiles.length }}>
+      <div className="v3-home-group-h">{F.year}<span>Sales after discounts, refunds and VAT, before the delivery customers pay</span></div>
+      <div className="v3-home-tiles">{tiles}</div></div>
+    {apart && <p className="v3-panel-note">Ads ran at {v3GbpRound(recent)} a month over the last three months. This forecast holds {v3GbpRound(plan)}.</p>}
+    <div className="v3-panel-pad v3-mk-charts v3-gy-one">
+      <figure className="v3-chart" aria-label="Sales by month"><figcaption><span className="v3-chart-title">Sales by month</span>
+        <span className="v3-legend">{V3_YF_LAYERS.map(l => <React.Fragment key={l[0]}><i style={{ background: col[l[0]] }}/>{l[2]} </React.Fragment>)}{LY && <><i className="dash"/>Last year</>}</span></figcaption>
+        <R.ResponsiveContainer width="100%" height={240}>
+          <R.ComposedChart data={M} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+            <R.CartesianGrid vertical={false}/>
+            <R.XAxis dataKey="month" tickFormatter={m => v3Month(m)} interval="preserveStartEnd"/>
+            <R.YAxis tickFormatter={fmtMoneyK}/>
+            <R.Tooltip content={tip} cursor={false}/>
+            {V3_YF_LAYERS.map(l => <R.Bar key={l[0]} dataKey={l[0]} stackId="y" fill={col[l[0]]} isAnimationActive={false}>
+              {M.map(m => <R.Cell key={m.month} fillOpacity={mixed && m.state !== 'done' ? 0.55 : 1}/>)}</R.Bar>)}
+            {LY && <R.Line dataKey="ly" type="linear" stroke={PAL.muted} strokeWidth={1.5} strokeDasharray="4 3" dot={false} isAnimationActive={false}/>}
+          </R.ComposedChart>
+        </R.ResponsiveContainer></figure>
+    </div>
+    <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
+      <thead><tr><th>Where it comes from</th>{LY && <th className="r">{prev}</th>}<th className="r">{F.year}</th><th className="r">Share</th>{LY && <th className="r">Change</th>}</tr></thead>
+      <tbody>{V3_YF_LAYERS.map(l => (<tr key={l[0]}><td>{l[1]}</td>{LY && <td className="r">{was(LY.layers[l[0]])}</td>}
+          <td className="r">{v3GbpRound(LA[l[0]])}</td><td className="r">{fmtPctN(Number(LA[l[0]]) / Number(T.sales))}</td>
+          {LY && <td className="r">{chg(LY.layers[l[0]], LA[l[0]])}</td>}</tr>))}
+        <tr className="tot"><td>Sales</td>{LY && <td className="r">{was(LY.sales)}</td>}<td className="r">{v3GbpRound(T.sales)}</td><td className="r"/>{LY && <td className="r">{chg(LY.sales, T.sales)}</td>}</tr>
+      </tbody></table></div>
+    <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
+      <thead><tr><th>Month</th>{mixed && <th>Status</th>}<th className="r">Sales</th>{LY && <th className="r">Last year</th>}{LY && <th className="r">Change</th>}<th className="r">Ad spend</th>{T.profit != null && <th className="r">Profit after ads</th>}</tr></thead>
+      <tbody>{M.map(m => (<tr key={m.month}><td>{v3Month(m.month)}</td>{mixed && <td>{V3_YF_STATE[m.state]}</td>}<td className="r">{gbp(m, m.sales)}</td>
+          {LY && <td className="r">{m.ly == null ? FMT_NONE : lyExact(m) ? fmtMoney(m.ly) : v3GbpRound(m.ly)}</td>}{LY && <td className="r">{chg(m.ly, m.sales)}</td>}
+          <td className="r">{gbp(m, m.spend)}</td>{T.profit != null && <td className="r">{gbp(m, m.profit)}</td>}</tr>))}
+      </tbody></table></div>
+    {EV.length > 0 && <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
+      <thead><tr><th>Sales on the calendar</th><th>Month</th><th>In the forecast</th><th className="r">Sales</th></tr></thead>
+      <tbody>{EV.map((e, i) => (<tr key={i}><td>{e.title}</td><td>{v3Month(e.month, 'long')}</td><td>{evBasis(e)}</td><td className="r">{e.sales != null ? v3GbpRound(e.sales) : FMT_NONE}</td></tr>))}</tbody></table></div>}
+    {tests.length > 0 && <div className="v3-profit-scroll"><table className="v3-home-pl v3-profit-rows v3-gy-tbl">
+      <thead><tr><th>Past forecasts against what happened</th><th className="r">Forecasts tested</th><th className="r">Usual miss</th></tr></thead>
+      <tbody>{tests.map(h => (<tr key={h}><td>{h} months ahead</td><td className="r">{fmtCount(ER[h].n)}</td><td className="r">{fmtPctN(ER[h].rms)} either way</td></tr>))}</tbody></table></div>}
+    <div className="v3-gy-notes">
+      {tests.length > 0 && <p className="v3-panel-note">Each past forecast uses only what was known on its day, with the ad spend that followed.</p>}
+      {F.early && <p className="v3-panel-note">There are {fmtCount(F.months_of_history)} months of sales so far, so the pattern of the year rests on one year and the range is wider.</p>}
+      {AD.source !== 'measured' && <p className="v3-panel-note">How first orders answer to ad spend is not measured for this brand yet, so the ad spend choices use a typical response.</p>}
+      {F.stale && <p className="v3-panel-note">Last worked out on {v3Day(F.refreshed_at)}, before last month closed.</p>}
+    </div>
+  </section>);
+}
 function V3GrowthYear() {
   const [g, setG] = React.useState(null);         // growth on last year (0.2 = +20%); null: the most the margin allows
   const [m, setM] = React.useState(null);         // margin to keep (0.3 = 30%) at the chosen level; null: last year's
@@ -23294,6 +23409,7 @@ function V3Growth() {
   const TGG = tgG.rows && tgG.rows[0];
 
   return (<div className="v3-home v3-profit v3-marketing v3-goal-page v3-growth">
+    <V3YearForecast/>
     <V3GrowthYear/>
     <section className="v3-panel v3-home-strip v3-mk-strip" aria-label="Key figures">
       {!hasStrip && !S0 ? <div className="v3-panel-pad" aria-busy="true"><V3SkeletonRows n={2}/></div> : <>
@@ -25450,82 +25566,53 @@ function V3Products() {
   </div>);
 }
 
-// ── What the customers you already have will spend (Customers) — anatomy Stages 5 and 7 ────────
-// Expected returning-customer sales by month, from the brand's own reads: customers won each month
-// (vw_acq_cohort_base) × what a customer spends in each month after their first order
-// (vw_cohort_decay — customers who started one to two years ago). Beyond month 12 it holds the month
-// 10–12 average. The same arithmetic is drawn over the last twelve months against what actually
-// happened, so the line ahead comes with its own track record.
-// Then the plan: the goal for the current period (vw_forecast_vs_goal_net), less what existing
-// customers bring, is what new customers have to supply — in first orders at the new-customer order
-// value (vw_brand_aov) and in ad spend at the cost of a new customer (vw_ltv_dual), against what is
-// being spent now. That turns a baseline into the size of the job, and names the two levers that
-// shrink it: order value (Products) and a reason for existing customers to come back (Calendar).
+// ── What returning customers will spend (Customers), anatomy Stages 5 and 7 ────────
+// The returning months of the one year forecast (fn_year_forecast, 1440): six months ahead, split into customers already
+// on file and repeat orders from customers still to be won, and the last 12 months against the forecast made a year ago.
 function v3MonthAdd(iso, n) { const d = new Date(String(iso).slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); }
 function V3ReturningBaseline() {
-  const today = new Date().toISOString().slice(0, 10), cur = today.slice(0, 7) + '-01';
-  const base = useV3Rows('cust-cohort-base', (sb, b) => sb.from('vw_acq_cohort_base')
-    .select('cohort_month,customers').eq('brand_id', b).order('cohort_month', { ascending: true }).limit(600));
-  const decay = useV3Rows('cust-decay', (sb, b) => sb.from('vw_cohort_decay')
-    .select('month_offset,rev_per_customer').eq('brand_id', b).order('month_offset', { ascending: true }));
-  const act = useV3Rows('cust-ret-monthly', (sb, b) => sb.from('vw_daily_new_vs_returning')
-    .select('order_date,net_revenue').eq('brand_id', b).eq('ledger', 'dtc').eq('customer_type', 'returning')
-    .gte('order_date', v3MonthAdd(cur, -12)).order('order_date', { ascending: true }).limit(1000));
-  const d = React.useMemo(() => {
-    const r = {}; (decay.rows || []).forEach(x => { r[Number(x.month_offset)] = Number(x.rev_per_customer) || 0; });
-    if (!base.rows || !act.rows || [10, 11, 12].some(k => r[k] == null)) return null;
-    const tail = (r[10] + r[11] + r[12]) / 3;
-    const per = k => (k >= 1 && k <= 12 ? (r[k] || 0) : k > 12 ? tail : 0);
-    const mIdx = iso => { const s = String(iso); return Number(s.slice(0, 4)) * 12 + Number(s.slice(5, 7)) - 1; };
-    const cohorts = base.rows.map(x => ({ m: mIdx(x.cohort_month), n: Number(x.customers) || 0 })).filter(c => c.m <= mIdx(cur));
-    if (!cohorts.length) return null;
-    const expect = iso => { const m = mIdx(iso); return cohorts.reduce((s, c) => s + (c.m < m ? c.n * per(m - c.m) : 0), 0); };
-    const actual = {}; act.rows.forEach(x => { const k = String(x.order_date).slice(0, 7); actual[k] = (actual[k] || 0) + (Number(x.net_revenue) || 0); });
-    const months = [];
-    for (let i = -12; i <= 5; i++) {
-      const iso = v3MonthAdd(cur, i), e = Math.round(expect(iso));
-      months.push({ iso, label: v3Month(iso, true), exp: e, past: i < 0, act: i < 0 ? Math.round(actual[iso.slice(0, 7)] || 0) : null, fc: i >= 0 ? e : null });
-    }
-    const past = months.filter(m => m.past), ahead = months.filter(m => !m.past);
-    const sum = (a, k) => a.reduce((s, m) => s + (m[k] || 0), 0);
-    const peaks = past.filter(m => m.exp > 0 && m.act >= m.exp * 1.5).sort((a, b) => b.act / b.exp - a.act / a.exp).slice(0, 3);
-    return { months, ahead, next6: sum(ahead, 'exp'), a12: sum(past, 'act'), e12: sum(past, 'exp'), peaks,
-      peakLift: peaks.reduce((a, m) => a + (m.act - m.exp), 0) };
-  }, [base.rows, decay.rows, act.rows, cur]);
-  // 7 Nov: a panel on Customers' Customer file tab. The goal split that sat under it is Growth plan's to make;
-  // the forecast reads rounded, as every forecast does.
-  const head = <div className="v3-panel-head"><h2>Returning customers, next six months</h2><span className="v3-muted">Customers already won</span>
-    <V3Conf state="likely" detail="Built from your own customers: how many you won each month, and what customers like them spent in each month after their first order. Beyond a customer’s first year it assumes they keep spending at their month 10 to 12 rate."/></div>;
-  if (base.err || decay.err || act.err) return <section className="v3-panel" aria-label="Returning customers, next six months">{head}<V3LoadFailed what="The returning-customer forecast"/></section>;
-  if (!base.rows || !decay.rows || !act.rows) return <section className="v3-panel" aria-busy="true">{head}<div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
-  if (!d || d.next6 <= 0) return null;   // under a year of history: no curve to project from
-  const first = d.ahead[0].exp, last = d.ahead[d.ahead.length - 1].exp;
+  const q = useV3Rows(v3YfKey(null, 1), V3_YF_Q(null, 1));
+  const F = q.rows && q.rows[0] ? q.rows[0] : null;
+  const head = <div className="v3-panel-head"><h2>Returning customers, next six months</h2><span className="v3-muted">From the year forecast</span>
+    {F && F.ok && <V3Conf state={v3YfConf(F)} detail="Built from your own customers: what people who had bought as often and as lately as yours went on to spend, corrected by how past forecasts did."/>}</div>;
+  if (q.err) return <section className="v3-panel" aria-label="Returning customers, next six months">{head}<V3LoadFailed what="The returning-customer forecast" onRetry={q.retry}/></section>;
+  if (!F) return <section className="v3-panel" aria-busy="true">{head}<div className="v3-panel-pad"><V3SkeletonRows n={3}/></div></section>;
+  if (!F.ok) return null;   // under a year of sales: Growth says why
+  const R0 = (F.returning || []).map(m => Object.assign({ past: m.spent != null, label: v3Month(m.month, true) }, m));
+  const past = R0.filter(m => m.past), ahead = R0.filter(m => !m.past);
+  if (!ahead.length) return null;
+  const sum = (a, k) => a.reduce((t, m) => t + (Number(m[k]) || 0), 0);
+  const file = sum(ahead, 'on_file'), win = sum(ahead, 'to_win'), each = ahead.map(m => Number(m.on_file) + Number(m.to_win));
+  const then = past.length === 12 && past.every(m => m.then != null) ? sum(past, 'then') : null, spent = sum(past, 'spent');
   const tip = ({ active, payload }) => {
     if (!active || !payload || !payload.length) return null;
     const p = payload[0].payload;
-    return (<div className="v3-tip"><b>{v3Month(p.iso, 'long')}</b>
-      {p.past && <span>Returning customers spent <em>{fmtMoney(p.act)}</em></span>}
-      <span>Expected from customers already won <em>{p.past ? fmtMoney(p.exp) : v3GbpRound(p.exp)}</em></span></div>);
+    return (<div className="v3-tip"><b>{v3Month(p.month, 'long')}</b>
+      {p.past ? <><span>Returning customers spent <em>{fmtMoney(p.spent)}</em></span>
+        {p.then != null && <span>Forecast a year earlier <em>{v3GbpRound(p.then)}</em></span>}</>
+        : <><span>Customers on file <em>{v3GbpRound(p.on_file)}</em></span><span>Customers still to win <em>{v3GbpRound(p.to_win)}</em></span></>}</div>);
   };
   const rows = [
-    ['Next six months', v3GbpRound(d.next6), 'Before anyone new buys'],
-    ['Each month', v3GbpRound(Math.min(first, last)) + ' to ' + v3GbpRound(Math.max(first, last)), last < first ? 'Easing as older customers buy less often' : 'Rising as recent customers come back'],
-    ['Last 12 months, expected', v3GbpRound(d.e12), 'The same method run on the past year'],
-    ['Last 12 months, spent', fmtMoney(d.a12), d.peaks.length ? 'Sale months ' + v3Names(d.peaks.map(m => v3Month(m.iso, 'long'))) + ' lifted it ' + v3GbpRound(d.peakLift) + ' above expected' : ''],
-  ];
+    ['Next six months', v3GbpRound(file + win), v3GbpRound(Math.min.apply(null, each)) + ' to ' + v3GbpRound(Math.max.apply(null, each)) + ' a month'],
+    ['From customers on file', v3GbpRound(file), 'Before anyone new buys'],
+    ['From customers still to win', v3GbpRound(win), 'Second and later orders, with ads as last year'],
+    then != null && ['Last 12 months, forecast a year earlier', v3GbpRound(then), ''],
+    ['Last 12 months, spent', fmtMoney(spent), then != null ? v3YfPct(spent / then - 1) + ' on the forecast' : ''],
+  ].filter(Boolean);
   return (<section className="v3-panel" aria-label="Returning customers, next six months">{head}
     <div className="v3-panel-pad"><figure className="v3-chart" aria-label="Returning customers’ sales by month">
       <figcaption><span className="v3-chart-title">Returning customers’ sales by month</span>
-        <span className="v3-legend"><i style={{ background: PAL.ret }}/>What they spent <i style={{ background: palAlpha(PAL.ret, 0.3) }}/>Expected ahead <i className="dash"/>Expected from customers already won</span></figcaption>
+        <span className="v3-legend"><i style={{ background: PAL.ret }}/>What they spent <i style={{ background: palAlpha(PAL.ret, 0.45) }}/>Customers on file <i style={{ background: palAlpha(PAL.nw, 0.45) }}/>Customers still to win {then != null && <><i className="dash"/>Forecast a year earlier</>}</span></figcaption>
       <R.ResponsiveContainer width="100%" height={240}>
-        <R.ComposedChart data={d.months} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <R.CartesianGrid/>
+        <R.ComposedChart data={R0} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          <R.CartesianGrid vertical={false}/>
           <R.XAxis dataKey="label" interval="preserveStartEnd"/>
           <R.YAxis tickFormatter={fmtMoneyK}/>
           <R.Tooltip content={tip} cursor={false}/>
-          <R.Bar dataKey="act" stackId="m" fill={PAL.ret} radius={[2, 2, 0, 0]} isAnimationActive={false}/>
-          <R.Bar dataKey="fc" stackId="m" fill={palAlpha(PAL.ret, 0.3)} radius={[2, 2, 0, 0]} isAnimationActive={false}/>
-          <R.Line dataKey="exp" type="linear" stroke={PAL.muted} strokeWidth={1.5} strokeDasharray="4 3" dot={false} isAnimationActive={false}/>
+          <R.Bar dataKey="spent" stackId="m" fill={PAL.ret} isAnimationActive={false}/>
+          <R.Bar dataKey="on_file" stackId="m" fill={palAlpha(PAL.ret, 0.45)} isAnimationActive={false}/>
+          <R.Bar dataKey="to_win" stackId="m" fill={palAlpha(PAL.nw, 0.45)} isAnimationActive={false}/>
+          {then != null && <R.Line dataKey="then" type="linear" stroke={PAL.muted} strokeWidth={1.5} strokeDasharray="4 3" dot={false} isAnimationActive={false}/>}
         </R.ComposedChart>
       </R.ResponsiveContainer>
     </figure></div>
@@ -25533,7 +25620,7 @@ function V3ReturningBaseline() {
       <thead><tr><th>Measure</th><th className="r">Figure</th><th>Note</th></tr></thead>
       <tbody>{rows.map(m => (<tr key={m[0]}><td className="v3-web-wrap">{m[0]}</td><td className="r">{m[1]}</td><td className="v3-web-wrap v3-muted">{m[2]}</td></tr>))}</tbody>
     </table></div>
-    <p className="v3-panel-note">Second and later orders, after discounts and refunds. Customers won from now on come on top.</p>
+    <p className="v3-panel-note">Second and later orders, after discounts and refunds.</p>
   </section>);
 }
 

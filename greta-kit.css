@@ -470,7 +470,7 @@ body { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--co
   flex-wrap: wrap; margin-bottom: var(--space-3); }
 .v3-chart-title { font-size: var(--text-base); font-weight: var(--weight-semi); color: var(--color-ink); }
 .v3-legend { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-muted); }
-.v3-legend i { display: inline-block; width: 8px; height: 8px; border-radius: var(--radius-full); margin-left: var(--space-2); }
+.v3-legend i { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); margin-left: var(--space-2); }
 .v3-legend i:first-child { margin-left: 0; }
 .v3-legend i.dash { width: 14px; height: 0; border-top: 1.5px dashed var(--color-muted); border-radius: 0; }
 
